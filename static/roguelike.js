@@ -29,6 +29,10 @@
   const ROW_Y0 = 140, ROW_Y1 = 885;        // first / last node row (image px)
   const SHORTEST_RANGE = [8, 9];
   const LONGEST_RANGE = [11, 12];
+  const HUB_X = 286;                       // all routes meet here (map centre line)
+  const HUB_COL = 9;                       // pseudo column → unique node id for the hub
+  const EVENT_RATIO = 0.3;                 // (mine + pirate) : event = 7 : 3
+  const PIRATE_SHARE = 0.35;               // share of pirate nodes among combat nodes
 
   const ASSET = 'roguelike/';
   const BTN_IMG = { ok: ASSET + 'btn_blue.webp', poor: ASSET + 'btn_red.webp', locked: ASSET + 'btn_black.webp' };
@@ -52,8 +56,9 @@
 
   const NODE_INFO = {
     event:  { icon: '?',  label: '이벤트',  desc: '무슨 일이 일어날지 모른다' },
-    mine:   { icon: '⛏', label: '광산',    desc: '목표 줄 수를 제거하면 클리어' },
-    pirate: { icon: '☠', label: '해적선',  desc: '해적선을 격추하면 현상금 획득' },
+    mine:   { icon: '⛏', label: '광산',    desc: '클리어 조건을 모두 달성하면 클리어' },
+    pirate: { icon: '☠', label: '해적선',  desc: '해적선을 격파하고 조건을 달성하면 클리어' },
+    hub:    { icon: '📜', label: '자격증 시험', desc: '모든 경로가 만나는 지점 — 반드시 자격증 시험이 열린다' },
   };
 
   // ═══════════════════════════════════════════════════════════
@@ -91,7 +96,7 @@
 
   // Geometry checks: no crossing edges, no edge passing over another node
   function geometryOk(nodes, rows) {
-    const P = n => ({ x: LANE_X[n.col], y: rowY(n.row, rows) });
+    const P = n => ({ x: n.bx, y: rowY(n.row, rows) });
     const edges = [];
     for (const n of nodes.values()) for (const m of n.next) edges.push([n, nodes.get(m)]);
     const orient = (a, b, c) => Math.sign((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x));
@@ -115,52 +120,69 @@
     return true;
   }
 
-  function assignTypes(rand, nodes, rows) {
-    const list = [...nodes.values()].sort((a, b) => a.row - b.row || a.col - b.col);
-    for (let attempt = 0; attempt < 60; attempt++) {
+  /**
+   * Node types. The hub is always the license exam. Of all nodes (hub
+   * included) exactly round(N * 0.3) are events, so over many maps the
+   * (mine + pirate) : event ratio converges to 7 : 3.
+   * Among the random layouts tried, the one with the fewest "bad" patterns
+   * (event→event, pirate→pirate, pirate on the first row) is kept.
+   */
+  function assignTypes(rand, nodes, hubId) {
+    const list = [...nodes.values()];
+    const others = list.filter(n => n.id !== hubId);
+    const total = list.length;
+    const eventsWanted = Math.max(1, Math.round(total * EVENT_RATIO));
+    const evOthers = eventsWanted - 1;               // hub is one of the events
+    const combat = others.length - evOthers;
+    const pirates = Math.round(combat * PIRATE_SHARE);
+    const hub = nodes.get(hubId);
+    hub.type = 'event'; hub.event = 'exam'; hub.hub = true;
+
+    let best = null, bestScore = Infinity;
+    for (let attempt = 0; attempt < 250 && bestScore > 0; attempt++) {
+      const order = shuffle(rand, others.slice());
+      const types = new Map([[hubId, 'event']]);
+      order.forEach((n, i) => types.set(n.id, i < evOthers ? 'event' : 'mine'));
+      // Pirates: prefer combat nodes that are not on the first row
+      const combatNodes = shuffle(rand, order.slice(evOthers)).sort((x, y) => (x.row === 0) - (y.row === 0));
+      combatNodes.slice(0, pirates).forEach(n => types.set(n.id, 'pirate'));
+
+      let score = 0;
       for (const n of list) {
-        if (n.row === 0) { n.type = rand() < 0.5 ? 'event' : 'mine'; continue; }
-        const parentPirate = [...n.prev].some(id => nodes.get(id).type === 'pirate');
-        const x = rand();
-        if (n.row >= 2 && !parentPirate && x < 0.22) n.type = 'pirate';
-        else n.type = x < 0.6 ? 'event' : 'mine';
+        const t = types.get(n.id);
+        if (n.row === 0 && t === 'pirate') score += 5;
+        for (const m of n.next) {
+          const u = types.get(m);
+          if (t === 'event' && u === 'event') score += 3;
+          if (t === 'pirate' && u === 'pirate') score += 2;
+        }
       }
-      // Row 0 with 2+ nodes: guarantee one event and one mine
-      const row0 = list.filter(n => n.row === 0);
-      if (row0.length >= 2) { row0[0].type = 'event'; row0[row0.length - 1].type = 'mine'; }
-      const count = t => list.filter(n => n.type === t).length;
-      if (count('event') >= 3 && count('pirate') >= 2 && count('mine') >= 3) return;
+      if (score < bestScore) { bestScore = score; best = types; }
     }
+    for (const n of others) n.type = best.get(n.id);
   }
 
-  function tryGenerate(rand) {
-    const rows = rand() < 0.5 ? LONGEST_RANGE[0] : LONGEST_RANGE[1];
-    const nodes = new Map();
-    const add = (r, c) => {
-      const k = key(r, c);
-      if (!nodes.has(k)) nodes.set(k, { id: k, row: r, col: c, next: new Set(), prev: new Set() });
-      return nodes.get(k);
-    };
-    const numPaths = 5 + (rand() < 0.5 ? 1 : 0);
-    const starts = shuffle(rand, [0, 1, 2, 3]);
-    const targetShort = randInt(rand, SHORTEST_RANGE[0], SHORTEST_RANGE[1]);
-    // Diagonal edge a→b crosses an existing opposite diagonal in the same row pair?
+  /**
+   * Walk `numPaths` lane paths from row r0 to row r1 (inclusive).
+   * Path 0 never skips (longest route), path 1 uses `shortcutSkips`
+   * vertical 2-row skips (shortest route), the others 0~1 skip.
+   */
+  function walkSegment(rand, nodes, add, r0, r1, numPaths, shortcutSkips) {
     const crosses = (r, c, nc) => {
       if (nc === c) return false;
       const o = nodes.get(key(r, nc));
       return !!(o && o.next.has(key(r + 1, c)));
     };
+    const starts = shuffle(rand, [0, 1, 2, 3]);
     for (let p = 0; p < numPaths; p++) {
-      // Skip budget: path 0 = none (full-length route), path 1 = shortcut route
-      // that hits the target shortest length, others = 0~1 short skips.
-      let skips = p === 0 ? 0 : p === 1 ? rows - targetShort : (rand() < 0.5 ? 1 : 0);
+      let skips = p === 0 ? 0 : p === 1 ? shortcutSkips : (rand() < 0.4 ? 1 : 0);
       let c = p < LANES ? starts[p] : randInt(rand, 0, LANES - 1);
-      let r = 0, n = add(0, c);
-      while (r < rows - 1) {
-        const rowsLeft = rows - 1 - r;
-        // Spend skips randomly but make sure the whole budget is used
-        let skip = skips > 0 && r + 2 <= rows - 1 && (rand() < skips / Math.max(1, rowsLeft - skips) || rowsLeft <= skips * 2);
-        if (skip && nodes.has(key(r + 1, c))) skip = false;        // vertical skip must pass an empty slot
+      let r = r0, n = add(r0, c);
+      while (r < r1) {
+        const rowsLeft = r1 - r;
+        let skip = skips > 0 && r + 2 <= r1 &&
+          (rand() < skips / Math.max(1, rowsLeft - skips) || rowsLeft <= skips * 2);
+        if (skip && nodes.has(key(r + 1, c))) skip = false;   // vertical skip must pass an empty slot
         let nr, nc;
         if (skip) { nr = r + 2; nc = c; skips--; }
         else {
@@ -173,19 +195,59 @@
         n = m; r = nr; c = nc;
       }
     }
+  }
+
+  /**
+   * Map = top half → HUB (license exam, every route passes it) → bottom half.
+   * Route length = top + 1 + bottom, so shortest/longest are controlled by
+   * the skips in each half and then verified exactly with routeStats().
+   */
+  function tryGenerate(rand) {
+    const rows = rand() < 0.5 ? LONGEST_RANGE[0] : LONGEST_RANGE[1];
+    const hubRow = rows === 11 ? 5 : (rand() < 0.5 ? 5 : 6);
+    const nodes = new Map();
+    const add = (r, c) => {
+      const k = key(r, c);
+      if (!nodes.has(k)) {
+        nodes.set(k, { id: k, row: r, col: c, bx: c === HUB_COL ? HUB_X : LANE_X[c], next: new Set(), prev: new Set() });
+      }
+      return nodes.get(k);
+    };
+
+    // Skip budget so that the shortest route lands on the target length
+    const targetShort = randInt(rand, SHORTEST_RANGE[0], SHORTEST_RANGE[1]);
+    const totalSkips = rows - targetShort;
+    const topRows = hubRow, botRows = rows - 1 - hubRow;
+    const maxTop = Math.floor((topRows - 1) / 2), maxBot = Math.floor((botRows - 1) / 2);
+    const lo = Math.max(0, totalSkips - maxBot), hi = Math.min(maxTop, totalSkips);
+    if (lo > hi) return null;
+    const skipTop = randInt(rand, lo, hi), skipBot = totalSkips - skipTop;
+
+    walkSegment(rand, nodes, add, 0, hubRow - 1, 3 + (rand() < 0.5 ? 1 : 0), skipTop);
+    walkSegment(rand, nodes, add, hubRow + 1, rows - 1, 3 + (rand() < 0.5 ? 1 : 0), skipBot);
+
+    // Converge into the hub and fan out again
+    const hub = add(hubRow, HUB_COL);
+    for (const n of [...nodes.values()]) {
+      if (n.row === hubRow - 1) { n.next.add(hub.id); hub.prev.add(n.id); }
+      if (n.row === hubRow + 1) { hub.next.add(n.id); n.prev.add(hub.id); }
+    }
+
     const { shortest, longest } = routeStats(nodes, rows);
     if (shortest < SHORTEST_RANGE[0] || shortest > SHORTEST_RANGE[1]) return null;
     if (longest < LONGEST_RANGE[0] || longest > LONGEST_RANGE[1]) return null;
     if (!geometryOk(nodes, rows)) return null;
 
-    assignTypes(rand, nodes, rows);
+    assignTypes(rand, nodes, hub.id);
     for (const n of nodes.values()) {
-      n.x = LANE_X[n.col] + (rand() - 0.5) * 26;
-      n.y = rowY(n.row, rows) + (rand() - 0.5) * 12;
+      const jitter = n.hub ? 0 : 1;
+      n.x = n.bx + (rand() - 0.5) * 26 * jitter;
+      n.y = rowY(n.row, rows) + (rand() - 0.5) * 12 * jitter;
       n.next = [...n.next].sort((a, b) => a - b);
       n.prev = [...n.prev].sort((a, b) => a - b);
+      delete n.bx;
     }
-    return { rows, shortest, longest, nodes: Object.fromEntries([...nodes].map(([k, v]) => [k, v])) };
+    return { rows, hubRow, hubId: hub.id, shortest, longest, nodes: Object.fromEntries([...nodes]) };
   }
 
   function generateMap(rand = Math.random) {
@@ -194,6 +256,81 @@
       if (m) return m;
     }
     throw new Error('roguelike map generation failed');
+  }
+
+  // ═══════════════════════════════════════════════════════════
+  //  STAGE CONDITIONS (pure – no DOM)
+  //  1 score   : (level²) × 10,000 points
+  //  2 survive : survive 30s ~ 3min
+  //  3 pirate  : destroy max(step - 3, 1) pirate ships (pirate stages only,
+  //              and every pirate stage has it)
+  //  4 level   : reach min(level + 2, 30) (never offered at level 30)
+  //  5 gem     : collect `level` gems
+  //  6 nopiece : play without I, O or both (a handicap – always "met")
+  //  A stage has 1~4 conditions. 1 (or 2) are active from the start, the rest
+  //  are added every COND_ADD_INTERVAL seconds. The stage is cleared the
+  //  moment every ACTIVE condition is met (pending ones are then skipped).
+  //  Targets that depend on the level use the level when the condition is
+  //  activated, and progress is counted from that moment.
+  // ═══════════════════════════════════════════════════════════
+  const COND_SCORE_PER_LEVEL_SQ = 10000;
+  const SURVIVE_MIN = 30, SURVIVE_MAX = 180;
+  const COND_ADD_INTERVAL = 45;            // seconds between condition additions
+  const START_LEVEL_FLOOR = 20;            // min(max(prev - 2, floor, 20), 30)
+  const MAX_FLOOR = 12;
+  const PIRATE_BOUNTY_BASE = 1500, PIRATE_BOUNTY_PER_FLOOR = 250;
+  const NOPIECE_VARIANTS = [
+    { pieces: ['I'],      label: '1자(I) 블록' },
+    { pieces: ['O'],      label: '정사각형(O) 블록' },
+    { pieces: ['I', 'O'], label: '1자(I)·정사각형(O) 블록' },
+  ];
+  const COND_INFO = {
+    score:   { no: 1, icon: '💰', name: '채굴' },
+    survive: { no: 2, icon: '⏱', name: '버티기' },
+    pirate:  { no: 3, icon: '☠', name: '해적선 격파' },
+    level:   { no: 4, icon: '⬆', name: '레벨 도달' },
+    gem:     { no: 5, icon: '💎', name: '보석 수집' },
+    nopiece: { no: 6, icon: '🚫', name: '블록 봉인' },
+  };
+  const scoreTargetFor = L => L * L * COND_SCORE_PER_LEVEL_SQ;
+  const levelTargetFor = L => Math.min(L + 2, 30);
+
+  /** Starting level of a stage: min(max(previous level - 2, floor, 20), 30) */
+  function stageStartLevel(prevLevel, floor) {
+    return Math.min(Math.max((prevLevel | 0) - 2, floor, START_LEVEL_FLOOR), 30);
+  }
+
+  function planStage(type, floor, startLevel, rand = Math.random) {
+    const total = Math.max(1, Math.min(4, 1 + Math.floor(floor / 4) + (rand() < 0.5 ? 1 : 0)));
+    const goals = ['score', 'survive', 'gem'];
+    if (startLevel < 30) goals.push('level');
+    const picks = [type === 'pirate' ? 'pirate' : goals[Math.floor(rand() * goals.length)]];
+    const pool = shuffle(rand, [...goals, 'nopiece'].filter(k => !picks.includes(k)));
+    while (picks.length < total && pool.length) picks.push(pool.shift());
+    const startCount = picks.length === 4 ? 2 : 1;
+    return picks.map((kind, i) => {
+      const c = { kind, at: i < startCount ? 0 : (i - startCount + 1) * COND_ADD_INTERVAL };
+      if (kind === 'survive') {
+        const t = SURVIVE_MIN + (SURVIVE_MAX - SURVIVE_MIN) * (floor - 1) / (MAX_FLOOR - 1) + (rand() - 0.5) * 30;
+        c.seconds = Math.max(SURVIVE_MIN, Math.min(SURVIVE_MAX, Math.round(t / 10) * 10));
+      }
+      if (kind === 'pirate') c.count = Math.max(floor - 3, 1);
+      if (kind === 'nopiece') c.variant = randInt(rand, 0, NOPIECE_VARIANTS.length - 1);
+      return c;
+    });
+  }
+
+  /** Human-readable goal text. `L` = level used for level-based targets (null → formula). */
+  function condGoalText(c, L) {
+    switch (c.kind) {
+      case 'score':   return L ? `${fmt(scoreTargetFor(L))}점 채굴` : '(레벨²) × 10,000점 채굴';
+      case 'survive': return `${c.seconds}초 버티기`;
+      case 'pirate':  return `해적선 ${c.count}척 격파`;
+      case 'level':   return L ? `레벨 ${levelTargetFor(L)} 도달` : '레벨 +2 도달';
+      case 'gem':     return L ? `보석 ${L}개 모으기` : '보석 (레벨)개 모으기';
+      case 'nopiece': return `${NOPIECE_VARIANTS[c.variant].label} 없이 플레이`;
+    }
+    return '';
   }
 
   // ═══════════════════════════════════════════════════════════
@@ -219,6 +356,8 @@
         earned: 0,
         stagesCleared: 0,
         piratesKilled: 0,
+        // "previous play level" for the stage start-level formula (persists across runs)
+        lastLevel: Number(localStorage.getItem('tetris_rogue_lastLevel')) || 1,
       };
       this.inStage = false;
       this.stage = null;
@@ -289,15 +428,15 @@
       const pct = (v, total) => (v / total * 100).toFixed(3) + '%';
       let html = '';
       for (const n of Object.values(map.nodes)) {
-        const info = NODE_INFO[n.type];
+        const info = n.hub ? NODE_INFO.hub : NODE_INFO[n.type];
         let st = 'locked';
         if (n.id === currentId) st = 'current';
         else if (visited.has(n.id)) st = 'visited';
         else if (avail.has(n.id) && !this.run.finished) st = 'available';
-        html += `<button class="rg-node rg-node--${n.type} is-${st}" data-id="${n.id}"
+        html += `<button class="rg-node rg-node--${n.type}${n.hub ? ' rg-node--hub' : ''} is-${st}" data-id="${n.id}"
           style="left:${pct(n.x, MAP_W)};top:${pct(n.y, MAP_H)}"
           title="${info.label} — ${info.desc}" ${st === 'available' ? '' : 'tabindex="-1"'}>
-          <span class="rg-node-icon">${info.icon}</span></button>`;
+          ${n.hub ? `<img class="rg-hub-icon" src="${licenseImg('gem', 2)}" alt="">` : `<span class="rg-node-icon">${info.icon}</span>`}</button>`;
       }
       const endOpen = avail.has('END') && !this.run.finished;
       html += `<button class="rg-end ${endOpen ? 'is-available' : ''} ${this.run.finished ? 'is-done' : ''}"
@@ -364,34 +503,149 @@
 
     // ── Stages (tetris) ──
     startStage(node) {
-      const startLevel = Math.min(9, 1 + Math.floor(node.row * 0.75));
-      this.stage = {
-        nodeId: node.id,
-        type: node.type,
-        goalLines: 5 + Math.floor(node.row / 4),
-        bounty: 1500 + node.row * 250,
+      const floor = node.row + 1;
+      const startLevel = stageStartLevel(this.run.lastLevel, floor);
+      const plan = planStage(node.type, floor, startLevel);
+      this.pendingStage = { node, floor, startLevel, plan };
+      this._showBriefing();
+    },
+
+    // Pre-game briefing: every condition and when it is added
+    _showBriefing() {
+      const { node, floor, startLevel, plan } = this.pendingStage;
+      const isPirate = node.type === 'pirate';
+      $('rg-brief-type').textContent = isPirate ? '☠ 해적선 스테이지' : '⛏ 광산 스테이지';
+      $('rg-brief-type').className = 'rg-brief-type ' + (isPirate ? 'pirate' : 'mine');
+      $('rg-brief-title').textContent = `${floor}층 · 시작 레벨 ${startLevel}`;
+      $('rg-brief-meta').textContent = `클리어 조건 ${plan.length}개` +
+        (plan.some(c => c.at > 0) ? ` · ${COND_ADD_INTERVAL}초마다 추가` : '');
+      $('rg-brief-list').innerHTML = plan.map(c => {
+        const info = COND_INFO[c.kind];
+        const when = c.at === 0 ? '<span class="when now">시작 시</span>' : `<span class="when">${c.at}초 후 추가</span>`;
+        const note = c.at > 0 && ['score', 'level', 'gem'].includes(c.kind) ? '<span class="note">추가될 때의 레벨 기준</span>' : '';
+        const hint = c.kind === 'nopiece' ? '<span class="note">봉인 조건 — 다른 조건과 함께 적용</span>' : '';
+        return `<li class="rg-brief-item k-${c.kind}">
+          <span class="ico">${info.icon}</span>
+          <span class="txt"><b>${condGoalText(c, c.at === 0 ? startLevel : null)}</b>${note}${hint}</span>${when}</li>`;
+      }).join('');
+      $('rg-brief-go').onclick = () => { AudioManager.playSFX('button_click'); this.launchStage(); };
+      $('rg-brief-back').onclick = () => {
+        AudioManager.playSFX('button_click');
+        this.pendingStage = null;
+        $('rg-brief').classList.add('hidden');
       };
+      $('rg-brief').classList.remove('hidden');
+    },
+
+    launchStage() {
+      const { node, floor, startLevel, plan } = this.pendingStage;
+      this.pendingStage = null;
+      $('rg-brief').classList.add('hidden');
+      const conds = plan.map(c => ({ ...c, state: 'pending' }));
+      this.stage = {
+        nodeId: node.id, type: node.type, floor, startLevel, conds,
+        elapsed: 0, kills: 0,
+        bounty: PIRATE_BOUNTY_BASE + floor * PIRATE_BOUNTY_PER_FLOOR,
+      };
+      const banned = conds.filter(c => c.at === 0 && c.kind === 'nopiece')
+        .flatMap(c => NOPIECE_VARIANTS[c.variant].pieces);
       this.inStage = true;
       startGame(node.type === 'pirate' ? 'pirate' : 'mine', {
         startLevel,
         rogue: true,
-        pirateTimeTrigger: 8,           // ship shows up quickly in a pirate stage
+        levelBySkill: true,          // hidden skill coefficient drives the level
+        bannedPieces: banned,
+        pirateTimeTrigger: 6,        // ships keep coming in a pirate stage
       });
+      conds.filter(c => c.at === 0).forEach(c => this._activate(c, true));
       this.updateStagePanel();
+    },
+
+    _activate(c, atStart) {
+      const st = this.stage;
+      c.state = 'active';
+      c.level = level;
+      switch (c.kind) {
+        case 'score':   c.base = score; c.target = scoreTargetFor(level); break;
+        case 'survive': c.base = st.elapsed; c.target = c.seconds; break;
+        case 'pirate':  c.base = st.kills; c.target = c.count; break;
+        case 'gem':     c.base = totalGemsCollected; c.target = level; break;
+        case 'level':
+          if (level >= 30) { c.state = 'skipped'; break; }   // not offered at level 30
+          c.target = levelTargetFor(level); break;
+        case 'nopiece':
+          if (!atStart) applyBannedPieces(NOPIECE_VARIANTS[c.variant].pieces);
+          break;
+      }
+      if (!atStart) {
+        this._banner(c.state === 'skipped'
+          ? `${COND_INFO[c.kind].icon} 조건 생략 (이미 레벨 30)`
+          : `조건 추가! ${COND_INFO[c.kind].icon} ${condGoalText(c, c.level)}`);
+        AudioManager.playSFX('warning');
+      }
+    },
+
+    // Current value / done flag of an active condition
+    _condProgress(c) {
+      const st = this.stage;
+      switch (c.kind) {
+        case 'score':   { const v = Math.max(0, score - c.base); return { v, done: v >= c.target, txt: `${fmt(v)} / ${fmt(c.target)}` }; }
+        case 'survive': { const v = st.elapsed - c.base; return { v, done: v >= c.target, txt: `${Math.max(0, c.target - v)}초 남음` }; }
+        case 'pirate':  { const v = st.kills - c.base; return { v, done: v >= c.target, txt: `${Math.min(v, c.target)} / ${c.target}척` }; }
+        case 'level':   return { v: level, done: level >= c.target, txt: `Lv ${level} / ${c.target}` };
+        case 'gem':     { const v = totalGemsCollected - c.base; return { v, done: v >= c.target, txt: `${Math.min(v, c.target)} / ${c.target}개` }; }
+        case 'nopiece': return { v: 1, done: true, txt: '봉인 적용 중' };
+      }
+      return { v: 0, done: false, txt: '' };
+    },
+
+    _checkClear() {
+      if (!this.inStage) return;
+      const active = this.stage.conds.filter(c => c.state === 'active' || c.state === 'done');
+      for (const c of active) if (c.state === 'active' && this._condProgress(c).done) c.state = 'done'; // latch
+      const live = active.filter(c => c.state !== 'skipped');
+      if (live.length && live.every(c => c.state === 'done')) this._finishStage('clear');
+      else this.updateStagePanel();
+    },
+
+    // Called once per second by tetris.js while a stage is running
+    onTick() {
+      if (!this.inStage) return;
+      const st = this.stage;
+      st.elapsed++;
+      st.conds.filter(c => c.state === 'pending' && c.at <= st.elapsed).forEach(c => this._activate(c, false));
+      this._checkClear();
     },
 
     updateStagePanel() {
       if (!this.stage) return;
-      const s = this.stage;
-      const goal = $('rogue-goal'), hint = $('rogue-goal-hint'), pts = $('rogue-run-points');
-      if (s.type === 'mine') {
-        goal.textContent = `${Math.min(lines, s.goalLines)} / ${s.goalLines} 줄`;
-        hint.textContent = '목표 줄 수를 제거하면 클리어';
-      } else {
-        goal.textContent = '해적선 격추';
-        hint.textContent = `격추 시 현상금 +${fmt(s.bounty)} P`;
+      const st = this.stage;
+      const box = $('rogue-conds');
+      if (box) {
+        box.innerHTML = st.conds.map(c => {
+          const info = COND_INFO[c.kind];
+          let status = '', cls = c.state;
+          if (c.state === 'pending') status = `${Math.max(0, c.at - st.elapsed)}초 후 추가`;
+          else if (c.state === 'skipped') status = '생략';
+          else status = c.state === 'done' ? '달성 ✓' : this._condProgress(c).txt;
+          const goal = condGoalText(c, c.state === 'pending' ? null : c.level);
+          return `<div class="rc-row ${cls}"><span class="rc-ico">${info.icon}</span>
+            <div class="rc-body"><div class="rc-goal">${goal}</div><div class="rc-status">${status}</div></div></div>`;
+        }).join('');
       }
-      pts.textContent = `${fmt(this.run.points)} P`;
+      const pts = $('rogue-run-points');
+      if (pts) pts.textContent = `${fmt(this.run.points)} P`;
+    },
+
+    _banner(text) {
+      const el = $('rogue-banner');
+      if (!el) return;
+      el.textContent = text;
+      el.classList.remove('hidden', 'show');
+      void el.offsetWidth;
+      el.classList.add('show');
+      clearTimeout(this._bannerTmr);
+      this._bannerTmr = setTimeout(() => el.classList.add('hidden'), 2600);
     },
 
     _haltGame() {
@@ -402,36 +656,42 @@
       if (gameMode === 'pirate') endPirateShip();
       AudioManager.stopAllBGM();
       $('pause-overlay').classList.add('hidden');
+      const b = $('rogue-banner'); if (b) b.classList.add('hidden');
     },
 
-    onLinesCleared() {
-      if (!this.inStage || this.stage.type !== 'mine') return;
-      this.updateStagePanel();
-      if (lines >= this.stage.goalLines) this._finishStage('clear');
+    _rememberLevel() {
+      this.run.lastLevel = level;
+      try { localStorage.setItem('tetris_rogue_lastLevel', String(level)); } catch (e) {}
     },
 
-    // returns true when the result was consumed by the roguelike stage
+    onLinesCleared() { this._checkClear(); },
+
+    // Pirate ship result inside a roguelike stage. Kills count toward condition 3;
+    // misses fall through to the normal rule (3 misses = failure).
     onPirateResult(killed) {
       if (!this.inStage || this.stage.type !== 'pirate') return false;
-      this._finishStage(killed ? 'kill' : 'miss');
-      return true;
+      resetPirateTriggers();                      // short breather before the next ship
+      if (killed) { this.stage.kills++; this._checkClear(); }
+      return false;
     },
 
     _finishStage(result) {
       this.inStage = false;
       this._haltGame();
+      this._rememberLevel();
       const s = this.stage;
       const stageScore = Math.max(0, score);
-      const bonus = result === 'kill' ? s.bounty : 0;
+      const bonus = s.kills * s.bounty;
       const earned = stageScore + bonus;
       this.run.points += earned;
       this.run.earned += earned;
       this.run.stagesCleared++;
-      if (result === 'kill') this.run.piratesKilled++;
-      const title = result === 'clear' ? '⛏ 채굴 완료!' : result === 'kill' ? '☠ 해적선 격추!' : '해적선을 놓쳤다…';
+      this.run.piratesKilled += s.kills;
+      const title = s.type === 'pirate' ? '☠ 해적선 스테이지 클리어!' : '⛏ 채굴 완료!';
       const body = `
+        <p>클리어 시간 <b>${s.elapsed}초</b> · 도달 레벨 <b>${level}</b></p>
         <p>스테이지 점수 <b>+${fmt(stageScore)} P</b></p>
-        ${bonus ? `<p>현상금 <b>+${fmt(bonus)} P</b></p>` : ''}
+        ${bonus ? `<p>현상금 ${s.kills}척 <b>+${fmt(bonus)} P</b></p>` : ''}
         <p class="rg-total">보유 포인트 <b>${fmt(this.run.points)} P</b></p>`;
       this._stageOverlay(title, body, '지도로 돌아가기', () => this.completeNode(s.nodeId));
     },
@@ -439,8 +699,11 @@
     onStageFailed() {
       this.inStage = false;
       this._haltGame();
+      this._rememberLevel();
+      const reason = gameMode === 'pirate' && pirateMissCount >= PIRATE_MAX_MISS
+        ? `해적선을 ${PIRATE_MAX_MISS}번 놓쳤다…` : '블록이 천장에 닿았다…';
       this._stageOverlay('탐사 실패', `
-        <p>블록이 천장에 닿았다…</p>
+        <p>${reason}</p>
         <p>이동한 칸 <b>${this.run.path.length}</b> · 남은 포인트 <b>${fmt(this.run.points)} P</b></p>`,
         '메뉴로', () => { this.abandon(); showMenu(); });
     },
@@ -462,7 +725,8 @@
     openEvent(node) {
       // Event pool – only the license exam for now
       const pool = [EVENTS.exam];
-      const ev = pool[Math.floor(Math.random() * pool.length)];
+      // The hub (route meeting point) always hosts its fixed event (license exam)
+      const ev = node.event && EVENTS[node.event] ? EVENTS[node.event] : pool[Math.floor(Math.random() * pool.length)];
       this.event = { node, def: ev, state: {} };
       $('rg-event-panel').style.backgroundImage = `url(${ev.image})`;
       $('rg-event').classList.remove('hidden');
@@ -553,7 +817,7 @@
     },
 
     _closeModals() {
-      ['rg-event', 'rg-result', 'rg-acquire'].forEach(id => { const el = $(id); if (el) el.classList.add('hidden'); });
+      ['rg-event', 'rg-result', 'rg-acquire', 'rg-brief'].forEach(id => { const el = $(id); if (el) el.classList.add('hidden'); });
     },
 
     // ── DOM construction (once) ──
@@ -574,6 +838,7 @@
               <div><span class="rg-legend-dot rg-node--event">?</span> 이벤트</div>
               <div><span class="rg-legend-dot rg-node--mine">⛏</span> 광산</div>
               <div><span class="rg-legend-dot rg-node--pirate">☠</span> 해적선</div>
+              <div><span class="rg-legend-dot rg-node--hub"><img src="${licenseImg('gem', 2)}" alt=""></span> 자격증</div>
             </div>
             <button class="btn btn-menu rg-giveup" onclick="Rogue.confirmAbandon()">포기하고 메뉴로</button>
           </aside>
@@ -591,6 +856,21 @@
             </div>
           </div>
           <div id="rg-acquire" class="rg-acquire hidden"></div>
+        </div>
+
+        <div id="rg-brief" class="rg-modal hidden">
+          <div class="rg-brief-card">
+            <div class="rg-brief-type" id="rg-brief-type"></div>
+            <h2 id="rg-brief-title"></h2>
+            <div class="rg-brief-meta" id="rg-brief-meta"></div>
+            <ol class="rg-brief-list" id="rg-brief-list"></ol>
+            <p class="rg-brief-rule">활성화된 조건을 <b>모두</b> 달성하면 즉시 클리어!<br>
+              시간이 지나면 조건이 추가됩니다 · 블록이 천장에 닿으면 탐사 실패</p>
+            <div class="rg-brief-btns">
+              <button class="btn btn-menu" id="rg-brief-back">돌아가기</button>
+              <button class="btn btn-resume" id="rg-brief-go">출발!</button>
+            </div>
+          </div>
         </div>
 
         <div id="rg-result" class="rg-modal hidden">
@@ -656,6 +936,9 @@
   // Exposed for debugging / tests
   Rogue._generateMap = generateMap;
   Rogue._routeStats = routeStats;
+  Rogue._planStage = planStage;
+  Rogue._stageStartLevel = stageStartLevel;
+  Rogue._condGoalText = condGoalText;
   Rogue.LICENSE_TYPES = LICENSE_TYPES;
   Rogue.LICENSE_GRADES = LICENSE_GRADES;
   Rogue.START_POINTS = ROGUE_START_POINTS;

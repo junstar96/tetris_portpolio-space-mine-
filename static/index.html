@@ -63,6 +63,7 @@
         <div class="panel-box level-box">
           <div class="panel-label">레벨</div>
           <div class="panel-value" id="level-display">1</div>
+          <div class="score-mult" id="score-mult-display">점수 x1.4</div>
         </div>
         <div class="panel-box lines-box">
           <div class="panel-label">라인</div>
@@ -85,12 +86,6 @@
           </div>
           <div class="rising-hint" id="rising-hint">다음 줄까지 5초</div>
         </div>
-        <div class="panel-box rogue-box" id="rogue-panel" style="display:none;">
-          <div class="panel-label">🗺️ 스테이지 목표</div>
-          <div class="panel-value rogue-goal" id="rogue-goal">-</div>
-          <div class="rogue-hint" id="rogue-goal-hint"></div>
-          <div class="rogue-run">보유 <span id="rogue-run-points">0 P</span></div>
-        </div>
         <div class="panel-box hold-box">
           <div class="panel-label">홀드 (C)</div>
           <canvas id="hold-canvas" width="100" height="100"></canvas>
@@ -107,6 +102,7 @@
             <button class="btn btn-menu" onclick="backToMenu()">메뉴로</button>
           </div>
         </div>
+        <div id="rogue-banner" class="rogue-banner hidden"></div>
         <div id="rogue-stage-overlay" class="overlay hidden">
           <div class="overlay-content rogue-stage-content">
             <h2 id="rogue-stage-title"></h2>
@@ -143,6 +139,11 @@
         </div>
         <div class="panel-box next-box">
           <canvas id="next-canvas-2" width="100" height="100"></canvas>
+        </div>
+        <div class="panel-box rogue-box" id="rogue-panel" style="display:none;">
+          <div class="panel-label">🗺️ 클리어 조건</div>
+          <div class="rogue-conds" id="rogue-conds"></div>
+          <div class="rogue-run">보유 <span id="rogue-run-points">0 P</span></div>
         </div>
         <div class="panel-box pirate-gauge-box" id="pirate-gauge-panel" style="display:none;">
           <div class="panel-label">🔥 에너지 충전</div>
@@ -233,6 +234,7 @@
     </div>
   </div>
 
+  <script src="difficulty.js"></script>
   <script src="bg-scroller.js"></script>
   <script src="tetris.js"></script>
   <script src="roguelike.js"></script>
