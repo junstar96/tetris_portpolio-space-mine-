@@ -338,8 +338,20 @@ let lineFlashTime = 0;
 // (= 1 + int(sqrt(level + 6)) * 0.2). The fractional part is carried over so
 // small gains such as +1 soft-drop points are not lost to rounding.
 let scoreCarry = 0;
+
+// ─── ROGUELIKE LICENSE EFFECTS ───
+// Passed in via startGame(..., { mods }) by roguelike.js; neutral everywhere else.
+//   scoreMult     : 채굴사 – multiplier on every point gain
+//   gemScoreBonus : 보석 감별사 – extra gem clear score (0.1 = +10%)
+//   gemReqReduce  : 보석 감별사 – gem trigger requirements reduced (0.1 = -10%)
+//   bountyBonus   : 현상금 사냥꾼 – flat points per pirate ship destroyed
+//   repairUses    : 수리공 – top-outs survived per stage
+const DEFAULT_MODS = { scoreMult: 1, gemScoreBonus: 0, gemReqReduce: 0, bountyBonus: 0, repairUses: 0 };
+let rogueMods = { ...DEFAULT_MODS };
+let repairLeft = 0;
+
 function scalePoints(base) {
-  const v = base * Difficulty.scoreMultiplier(level) + scoreCarry;
+  const v = base * Difficulty.scoreMultiplier(level) * rogueMods.scoreMult + scoreCarry;
   const pts = Math.floor(v + 1e-9);
   scoreCarry = v - pts;
   return pts;
@@ -495,8 +507,9 @@ function isValid(piece, rowOff, colOff, rotation) {
 
 // ─── GEM HELPERS ───
 function resetGemCounters() {
-  gemTimeThreshold = 10 + Math.floor(Math.random() * 21);   // 10-30
-  gemBlockThreshold = 100 + Math.floor(Math.random() * 401); // 100-500
+  const req = 1 - rogueMods.gemReqReduce;                      // 보석 감별사 license
+  gemTimeThreshold = Math.max(1, Math.round((10 + Math.floor(Math.random() * 21)) * req));    // 10-30 s
+  gemBlockThreshold = Math.max(1, Math.round((100 + Math.floor(Math.random() * 401)) * req)); // 100-500 blocks
   gemTimerElapsed = 0;
   gemBlocksDropped = 0;
   gemNextPieceReady = false;
@@ -606,7 +619,8 @@ function clearLines() {
     lines += cleared;
 
     // SCORING: 10x multiplier if gem was in cleared rows
-    const multiplier = hasGemInCleared ? 10 : 1;
+    const gemMult = 10 * (1 + rogueMods.gemScoreBonus);   // 보석 감별사 license raises the x10
+    const multiplier = hasGemInCleared ? gemMult : 1;
     const gained = scalePoints(LINE_SCORES[cleared] * level * multiplier);
 
     // Pirate mode: divert to gauge if ship active, else add to score
@@ -625,7 +639,7 @@ function clearLines() {
       totalGemsCollected++;
       // Show x10 bonus popup
       gemBonusPopup = {
-        text: `x10 GEM! +${gained.toLocaleString()}`,
+        text: `x${+gemMult.toFixed(1)} GEM! +${gained.toLocaleString()}`,
         y: (fullRows[0] - HIDDEN_ROWS) * CELL,
         time: performance.now(),
       };
@@ -673,7 +687,7 @@ function spawnPiece() {
   drawNextPreviews();
 
   if (!isValid(currentPiece, 0, 0)) {
-    gameOver();
+    gameOver('topout');
   }
 }
 
@@ -1280,6 +1294,8 @@ function gameLoop(timestamp) {
 function startGame(mode, opts = {}) {
   gameMode = mode || 'pirate';
   const startLevel = Difficulty.clampLevel((opts && opts.startLevel) | 0 || 1);
+  rogueMods = { ...DEFAULT_MODS, ...((opts && opts.mods) || {}) };
+  repairLeft = rogueMods.repairUses;
   switchScreen('game-screen');
   initCanvases();
   createBoard();
@@ -1410,7 +1426,34 @@ function resumeGame() {
   if (isPaused) togglePause();
 }
 
-function gameOver() {
+/**
+ * 수리공 license: survive a top-out by removing the two topmost rows that
+ * contain blocks (more only if the new piece still can't spawn). These rows
+ * are simply erased – no score, lines, combo or skill points are awarded.
+ */
+function repairTopOut() {
+  const topRow = () => board.findIndex(row => row.some(v => v !== 0));
+  let removed = 0;
+  while (removed < 2 || (currentPiece && !isValid(currentPiece, 0, 0))) {
+    const r = topRow();
+    if (r < 0) break;
+    board.splice(r, 1); board.unshift(Array(COLS).fill(0));
+    gemBoard.splice(r, 1); gemBoard.unshift(Array(COLS).fill(false));
+    removed++;
+  }
+  if (currentPiece && !isValid(currentPiece, 0, 0)) return false;
+  repairLeft--;
+  lockDelay = 0;
+  lockMoveCount = 0;
+  lastDrop = 0;
+  AudioManager.playSFX('levelup');
+  if (window.Rogue) Rogue.onRepair(repairLeft, removed);
+  return true;
+}
+
+function gameOver(reason) {
+  // 수리공 license: survive topping out a limited number of times per stage
+  if (reason === 'topout' && repairLeft > 0 && isPlaying && repairTopOut()) return;
   // Roguelike stage: topping out ends the whole run
   if (window.Rogue && Rogue.inStage) { Rogue.onStageFailed(); return; }
   isPlaying = false;
@@ -1735,6 +1778,18 @@ function updatePirateShip(frameDelta) {
         time: performance.now(),
         color: '#3bff6e',
       });
+      // 현상금 사냥꾼 license: flat bonus points per ship
+      if (rogueMods.bountyBonus > 0) {
+        score += rogueMods.bountyBonus;
+        pirateScorePopups.push({
+          text: `현상금 +${rogueMods.bountyBonus.toLocaleString()}`,
+          x: canvas.width / 2,
+          y: PIRATE_LANE_PX + 70,
+          time: performance.now(),
+          color: '#ffd34d',
+        });
+        updateUI();
+      }
       endPirateShip();
       if (window.Rogue) Rogue.onPirateResult(true);
     }

@@ -926,3 +926,67 @@ html, body {
 .rg-brief-rule b { color: #fff; }
 .rg-brief-btns { display: flex; gap: 12px; justify-content: center; }
 .rg-brief-btns .btn { min-width: 140px; padding: 12px 20px; font-size: 15px; }
+
+/* ═══ Custom fonts (uploaded) ═══ */
+@font-face { font-family: 'GameBold';   src: url('fonts/game_bold.woff2') format('woff2');   font-display: swap; }
+@font-face { font-family: 'GameNormal'; src: url('fonts/game_normal.woff2') format('woff2'); font-display: swap; }
+@font-face { font-family: 'GameItem';   src: url('fonts/game_item.woff2') format('woff2');   font-display: swap; }
+
+/* ═══ Stage goals: cleared → bold + green ═══ */
+.rc-row.done .rc-goal { color: var(--green); font-weight: 900; text-shadow: 0 0 6px rgba(59, 255, 110, 0.45); }
+.rogue-repair { font-size: 11px; color: #9fd4ff; margin-top: 8px; font-weight: 700; }
+
+/* ═══ Event panel text (1em = 16px of the 1024×572 art) ═══ */
+.rg-ev-title-wrap, .rg-ev-sub, .rg-ev-body, .rg-choice-box {
+  opacity: 0; transform: translateY(0.4em);
+  transition: opacity 0.6s ease, transform 0.6s ease;
+  pointer-events: none;
+}
+.rg-event-panel.text-on .rg-ev-title-wrap,
+.rg-event-panel.text-on .rg-ev-sub,
+.rg-event-panel.text-on .rg-ev-body,
+.rg-event-panel.text-on .rg-choice-box { opacity: 1; transform: none; pointer-events: auto; }
+.rg-event-panel.text-on .rg-ev-sub  { transition-delay: 0.15s; }
+.rg-event-panel.text-on .rg-ev-body { transition-delay: 0.3s; }
+.rg-event-panel.text-on .rg-choice-box { transition-delay: 0.45s; }
+
+.rg-ev-title-wrap {           /* art: title band around y≈75, x 60..960 */
+  position: absolute; left: 6%; right: 6%; top: 7.5%;
+  display: flex; align-items: center; gap: 1em;
+}
+.rg-ev-line { flex: 1; height: 0.12em; background: linear-gradient(90deg, transparent, #c9a45c, transparent); }
+.rg-ev-title {
+  font-family: 'GameBold', 'Noto Sans KR', sans-serif;
+  font-size: 2.6em; font-weight: 700; color: #f3ead8; white-space: nowrap; letter-spacing: 0.04em;
+  text-shadow: 0 0.08em 0.25em rgba(0, 0, 0, 0.8);
+}
+.rg-ev-sub {                  /* art: left text column x 70..490 */
+  position: absolute; left: 6.84%; top: 21.5%; width: 44%;
+  font-family: 'GameNormal', 'Noto Sans KR', sans-serif;
+  font-size: 1.3em; font-weight: 700; color: #f0c674;
+}
+.rg-ev-body {
+  position: absolute; left: 6.84%; top: 29%; width: 44%; height: 25%;
+  font-family: 'GameNormal', 'Noto Sans KR', sans-serif;
+  font-size: 1.05em; line-height: 1.6; color: #e6e9f0; word-break: keep-all;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8); overflow: hidden;
+}
+.rg-btn { font-family: 'GameNormal', 'Noto Sans KR', sans-serif; }
+.rg-btn-title.is-item { font-family: 'GameItem', 'Noto Sans KR', sans-serif; font-weight: 400; }
+
+/* License names / effects use the item font everywhere */
+.rg-lic-name, .rg-acquire-name, .rg-lic-grade { font-family: 'GameItem', 'Noto Sans KR', sans-serif; }
+.rg-lic-effect { font-size: 10px; color: var(--text-secondary); line-height: 1.35; margin-top: 2px; word-break: keep-all; }
+.rg-acquire-effect { font-family: 'GameNormal', 'Noto Sans KR', sans-serif; font-size: 14px; color: #cfe3ff; margin-top: 8px; }
+
+/* ═══ Blackout between maps ═══ */
+.rg-fade {
+  position: fixed; inset: 0; z-index: 400; background: #000;
+  display: flex; align-items: center; justify-content: center;
+  opacity: 0; transition: opacity 0.7s ease; pointer-events: all;
+}
+.rg-fade.hidden { display: none; }
+.rg-fade.on { opacity: 1; }
+.rg-fade-text { display: flex; flex-direction: column; align-items: center; gap: 10px; color: #fff; }
+.rg-fade-text b { font-family: 'Press Start 2P', monospace; font-size: 28px; color: #ffd36b; }
+.rg-fade-text span { font-family: 'GameNormal', 'Noto Sans KR', sans-serif; font-size: 16px; color: #cfd8ff; }
