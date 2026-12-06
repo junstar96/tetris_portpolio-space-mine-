@@ -303,6 +303,20 @@ let bag = [];
 let score = 0;
 let level = 1;
 let levelOffset = 0;          // starting level - 1 (roguelike stages start at higher levels)
+
+// ─── HIDDEN SKILL COEFFICIENT (never shown to the player) ───
+// Fixed values per clear (not the level-scaled score): 1 line +1, 2 lines +3,
+// 3 lines +5, 4 lines +10. Consecutive clears (combo) multiply it:
+// 2nd in a row x2, 3rd x3, 4th and later x4. A lock that clears nothing
+// resets the combo. With levelBySkill (roguelike stages) the level rises by
+// one every SKILL_PER_LEVEL points, so singles-only play keeps the old pace
+// (10 lines per level) while multi-line clears and combos level up faster.
+const SKILL_LINE_POINTS = [0, 1, 3, 5, 10];
+const SKILL_PER_LEVEL = 10;
+let skillPoints = 0;
+let comboCount = 0;
+let levelBySkill = false;
+let bannedPieces = [];        // pieces removed from the bag (roguelike condition)
 let lines = 0;
 let playTime = 0;
 let timerInterval = null;
@@ -432,7 +446,7 @@ function initCanvases() {
 
 // ─── BAG SYSTEM (7-bag randomizer) ───
 function refillBag() {
-  bag = [...PIECE_NAMES];
+  bag = PIECE_NAMES.filter(n => !bannedPieces.includes(n));
   for (let i = bag.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
     [bag[i], bag[j]] = [bag[j], bag[i]];
@@ -551,7 +565,11 @@ function clearLines() {
       fullRows.push(r);
     }
   }
-  if (fullRows.length === 0) return;
+  if (fullRows.length === 0) { comboCount = 0; return; }
+
+  // Hidden skill coefficient (fixed values x combo multiplier)
+  comboCount++;
+  skillPoints += SKILL_LINE_POINTS[Math.min(4, fullRows.length)] * Math.min(4, comboCount);
 
   // SFX: line destroy
   AudioManager.playSFX('line_destroy');
@@ -616,7 +634,9 @@ function clearLines() {
     }
 
     const oldLevel = level;
-    level = Difficulty.levelFromLines(lines, 1 + levelOffset);   // capped at 30
+    level = levelBySkill
+      ? Difficulty.clampLevel(1 + levelOffset + Math.floor(skillPoints / SKILL_PER_LEVEL))
+      : Difficulty.levelFromLines(lines, 1 + levelOffset);      // capped at 30
     dropSpeed = Difficulty.dropInterval(level);
 
     // SFX: level up
@@ -1154,6 +1174,19 @@ function updateTimer() {
   if (gameMode === 'rising' && isPlaying && !isPaused) {
     updateRisingSpeed();
   }
+
+  // Roguelike: timed condition additions / survive timers
+  if (window.Rogue && Rogue.inStage && isPlaying && !isPaused) Rogue.onTick();
+}
+
+// Remove pieces from play from now on (roguelike "play without X" condition)
+function applyBannedPieces(list) {
+  bannedPieces = Array.from(new Set([...bannedPieces, ...list]));
+  bag = bag.filter(n => !bannedPieces.includes(n));
+  nextQueue = nextQueue.filter(n => !bannedPieces.includes(n));
+  if (heldPiece && bannedPieces.includes(heldPiece)) { heldPiece = null; drawHoldPreview(); }
+  fillQueue();
+  drawNextPreviews();
 }
 
 // ─── GAME LOOP ───
@@ -1258,6 +1291,10 @@ function startGame(mode, opts = {}) {
   playTime = 0;
   dropSpeed = Difficulty.dropInterval(level);
   scoreCarry = 0;
+  skillPoints = 0;
+  comboCount = 0;
+  levelBySkill = !!(opts && opts.levelBySkill);
+  bannedPieces = (opts && opts.bannedPieces) ? opts.bannedPieces.slice() : [];
   pirateTimeTrigger = (opts && opts.pirateTimeTrigger) || PIRATE_TIME_TRIGGER;
   heldPiece = null;
   canHold = true;

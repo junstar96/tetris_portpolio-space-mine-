@@ -878,3 +878,51 @@ html, body {
 .rg-hub-icon { width: 78%; height: 78%; object-fit: contain; pointer-events: none; filter: drop-shadow(0 0 3px #000); }
 .rg-legend-dot.rg-node--hub { background: radial-gradient(circle at 35% 30%, #ffe08a, #8a5a12); }
 .rg-legend-dot img { width: 22px; height: 22px; object-fit: contain; }
+
+/* ── Roguelike stage conditions ── */
+.rogue-conds { display: flex; flex-direction: column; gap: 6px; text-align: left; }
+.rc-row { display: flex; gap: 6px; align-items: flex-start; padding: 5px 6px; border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04); border: 1px solid transparent; }
+.rc-row.active { border-color: rgba(120, 170, 255, 0.45); }
+.rc-row.done { border-color: rgba(59, 255, 110, 0.5); background: rgba(59, 255, 110, 0.07); }
+.rc-row.pending, .rc-row.skipped { opacity: 0.5; }
+.rc-ico { font-size: 14px; line-height: 1.3; }
+.rc-body { min-width: 0; }
+.rc-goal { font-size: 11px; font-weight: 700; color: var(--text-primary); line-height: 1.35; word-break: keep-all; }
+.rc-status { font-size: 10px; color: #ffcf6b; margin-top: 2px; }
+.rc-row.done .rc-status { color: var(--green); }
+.rc-row.pending .rc-status { color: var(--text-secondary); }
+
+.rogue-banner {
+  position: absolute; left: 50%; top: 38%; transform: translate(-50%, -50%);
+  z-index: 90; pointer-events: none; white-space: nowrap;
+  padding: 10px 16px; border-radius: 10px; line-height: 1.4;
+  background: rgba(20, 16, 50, 0.92); border: 1px solid #ffcf6b;
+  color: #ffe9b0; font-size: 14px; font-weight: 900;
+  box-shadow: 0 0 24px rgba(255, 200, 80, 0.45);
+}
+.rogue-banner.hidden { display: none; }
+.rogue-banner.show { animation: rgPop 0.4s cubic-bezier(.2, 1.6, .4, 1); }
+
+/* Pre-stage briefing */
+.rg-brief-card {
+  background: var(--bg-card); border: 1px solid var(--border-glow); border-radius: 16px;
+  padding: 26px 32px; width: min(520px, 92vw); text-align: center; animation: fadeInUp 0.3s ease;
+}
+.rg-brief-type { display: inline-block; padding: 4px 14px; border-radius: 20px; font-size: 13px; font-weight: 900; }
+.rg-brief-type.mine { background: rgba(255, 179, 92, 0.18); color: #ffb35c; }
+.rg-brief-type.pirate { background: rgba(255, 90, 90, 0.18); color: #ff7b7b; }
+.rg-brief-card h2 { font-size: 22px; margin: 12px 0 4px; }
+.rg-brief-meta { font-size: 13px; color: var(--text-secondary); margin-bottom: 14px; }
+.rg-brief-list { list-style: none; display: flex; flex-direction: column; gap: 8px; text-align: left; }
+.rg-brief-item { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.08); }
+.rg-brief-item .ico { font-size: 20px; }
+.rg-brief-item .txt { flex: 1; display: flex; flex-direction: column; font-size: 14px; }
+.rg-brief-item .note { font-size: 11px; color: var(--text-secondary); margin-top: 2px; }
+.rg-brief-item .when { font-size: 12px; font-weight: 700; color: #ffcf6b; white-space: nowrap; }
+.rg-brief-item .when.now { color: var(--green); }
+.rg-brief-rule { font-size: 12px; color: var(--text-secondary); line-height: 1.8; margin: 16px 0; }
+.rg-brief-rule b { color: #fff; }
+.rg-brief-btns { display: flex; gap: 12px; justify-content: center; }
+.rg-brief-btns .btn { min-width: 140px; padding: 12px 20px; font-size: 15px; }

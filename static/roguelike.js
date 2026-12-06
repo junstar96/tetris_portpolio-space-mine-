@@ -56,8 +56,8 @@
 
   const NODE_INFO = {
     event:  { icon: '?',  label: '이벤트',  desc: '무슨 일이 일어날지 모른다' },
-    mine:   { icon: '⛏', label: '광산',    desc: '목표 줄 수를 제거하면 클리어' },
-    pirate: { icon: '☠', label: '해적선',  desc: '해적선을 격추하면 현상금 획득' },
+    mine:   { icon: '⛏', label: '광산',    desc: '클리어 조건을 모두 달성하면 클리어' },
+    pirate: { icon: '☠', label: '해적선',  desc: '해적선을 격파하고 조건을 달성하면 클리어' },
     hub:    { icon: '📜', label: '자격증 시험', desc: '모든 경로가 만나는 지점 — 반드시 자격증 시험이 열린다' },
   };
 
@@ -259,6 +259,81 @@
   }
 
   // ═══════════════════════════════════════════════════════════
+  //  STAGE CONDITIONS (pure – no DOM)
+  //  1 score   : (level²) × 10,000 points
+  //  2 survive : survive 30s ~ 3min
+  //  3 pirate  : destroy max(step - 3, 1) pirate ships (pirate stages only,
+  //              and every pirate stage has it)
+  //  4 level   : reach min(level + 2, 30) (never offered at level 30)
+  //  5 gem     : collect `level` gems
+  //  6 nopiece : play without I, O or both (a handicap – always "met")
+  //  A stage has 1~4 conditions. 1 (or 2) are active from the start, the rest
+  //  are added every COND_ADD_INTERVAL seconds. The stage is cleared the
+  //  moment every ACTIVE condition is met (pending ones are then skipped).
+  //  Targets that depend on the level use the level when the condition is
+  //  activated, and progress is counted from that moment.
+  // ═══════════════════════════════════════════════════════════
+  const COND_SCORE_PER_LEVEL_SQ = 10000;
+  const SURVIVE_MIN = 30, SURVIVE_MAX = 180;
+  const COND_ADD_INTERVAL = 45;            // seconds between condition additions
+  const START_LEVEL_FLOOR = 20;            // min(max(prev - 2, floor, 20), 30)
+  const MAX_FLOOR = 12;
+  const PIRATE_BOUNTY_BASE = 1500, PIRATE_BOUNTY_PER_FLOOR = 250;
+  const NOPIECE_VARIANTS = [
+    { pieces: ['I'],      label: '1자(I) 블록' },
+    { pieces: ['O'],      label: '정사각형(O) 블록' },
+    { pieces: ['I', 'O'], label: '1자(I)·정사각형(O) 블록' },
+  ];
+  const COND_INFO = {
+    score:   { no: 1, icon: '💰', name: '채굴' },
+    survive: { no: 2, icon: '⏱', name: '버티기' },
+    pirate:  { no: 3, icon: '☠', name: '해적선 격파' },
+    level:   { no: 4, icon: '⬆', name: '레벨 도달' },
+    gem:     { no: 5, icon: '💎', name: '보석 수집' },
+    nopiece: { no: 6, icon: '🚫', name: '블록 봉인' },
+  };
+  const scoreTargetFor = L => L * L * COND_SCORE_PER_LEVEL_SQ;
+  const levelTargetFor = L => Math.min(L + 2, 30);
+
+  /** Starting level of a stage: min(max(previous level - 2, floor, 20), 30) */
+  function stageStartLevel(prevLevel, floor) {
+    return Math.min(Math.max((prevLevel | 0) - 2, floor, START_LEVEL_FLOOR), 30);
+  }
+
+  function planStage(type, floor, startLevel, rand = Math.random) {
+    const total = Math.max(1, Math.min(4, 1 + Math.floor(floor / 4) + (rand() < 0.5 ? 1 : 0)));
+    const goals = ['score', 'survive', 'gem'];
+    if (startLevel < 30) goals.push('level');
+    const picks = [type === 'pirate' ? 'pirate' : goals[Math.floor(rand() * goals.length)]];
+    const pool = shuffle(rand, [...goals, 'nopiece'].filter(k => !picks.includes(k)));
+    while (picks.length < total && pool.length) picks.push(pool.shift());
+    const startCount = picks.length === 4 ? 2 : 1;
+    return picks.map((kind, i) => {
+      const c = { kind, at: i < startCount ? 0 : (i - startCount + 1) * COND_ADD_INTERVAL };
+      if (kind === 'survive') {
+        const t = SURVIVE_MIN + (SURVIVE_MAX - SURVIVE_MIN) * (floor - 1) / (MAX_FLOOR - 1) + (rand() - 0.5) * 30;
+        c.seconds = Math.max(SURVIVE_MIN, Math.min(SURVIVE_MAX, Math.round(t / 10) * 10));
+      }
+      if (kind === 'pirate') c.count = Math.max(floor - 3, 1);
+      if (kind === 'nopiece') c.variant = randInt(rand, 0, NOPIECE_VARIANTS.length - 1);
+      return c;
+    });
+  }
+
+  /** Human-readable goal text. `L` = level used for level-based targets (null → formula). */
+  function condGoalText(c, L) {
+    switch (c.kind) {
+      case 'score':   return L ? `${fmt(scoreTargetFor(L))}점 채굴` : '(레벨²) × 10,000점 채굴';
+      case 'survive': return `${c.seconds}초 버티기`;
+      case 'pirate':  return `해적선 ${c.count}척 격파`;
+      case 'level':   return L ? `레벨 ${levelTargetFor(L)} 도달` : '레벨 +2 도달';
+      case 'gem':     return L ? `보석 ${L}개 모으기` : '보석 (레벨)개 모으기';
+      case 'nopiece': return `${NOPIECE_VARIANTS[c.variant].label} 없이 플레이`;
+    }
+    return '';
+  }
+
+  // ═══════════════════════════════════════════════════════════
   //  RUN STATE & UI
   // ═══════════════════════════════════════════════════════════
   const fmt = n => Math.max(0, Math.floor(n)).toLocaleString('ko-KR');
@@ -281,6 +356,8 @@
         earned: 0,
         stagesCleared: 0,
         piratesKilled: 0,
+        // "previous play level" for the stage start-level formula (persists across runs)
+        lastLevel: Number(localStorage.getItem('tetris_rogue_lastLevel')) || 1,
       };
       this.inStage = false;
       this.stage = null;
@@ -426,34 +503,149 @@
 
     // ── Stages (tetris) ──
     startStage(node) {
-      const startLevel = Math.min(9, 1 + Math.floor(node.row * 0.75));
-      this.stage = {
-        nodeId: node.id,
-        type: node.type,
-        goalLines: 5 + Math.floor(node.row / 4),
-        bounty: 1500 + node.row * 250,
+      const floor = node.row + 1;
+      const startLevel = stageStartLevel(this.run.lastLevel, floor);
+      const plan = planStage(node.type, floor, startLevel);
+      this.pendingStage = { node, floor, startLevel, plan };
+      this._showBriefing();
+    },
+
+    // Pre-game briefing: every condition and when it is added
+    _showBriefing() {
+      const { node, floor, startLevel, plan } = this.pendingStage;
+      const isPirate = node.type === 'pirate';
+      $('rg-brief-type').textContent = isPirate ? '☠ 해적선 스테이지' : '⛏ 광산 스테이지';
+      $('rg-brief-type').className = 'rg-brief-type ' + (isPirate ? 'pirate' : 'mine');
+      $('rg-brief-title').textContent = `${floor}층 · 시작 레벨 ${startLevel}`;
+      $('rg-brief-meta').textContent = `클리어 조건 ${plan.length}개` +
+        (plan.some(c => c.at > 0) ? ` · ${COND_ADD_INTERVAL}초마다 추가` : '');
+      $('rg-brief-list').innerHTML = plan.map(c => {
+        const info = COND_INFO[c.kind];
+        const when = c.at === 0 ? '<span class="when now">시작 시</span>' : `<span class="when">${c.at}초 후 추가</span>`;
+        const note = c.at > 0 && ['score', 'level', 'gem'].includes(c.kind) ? '<span class="note">추가될 때의 레벨 기준</span>' : '';
+        const hint = c.kind === 'nopiece' ? '<span class="note">봉인 조건 — 다른 조건과 함께 적용</span>' : '';
+        return `<li class="rg-brief-item k-${c.kind}">
+          <span class="ico">${info.icon}</span>
+          <span class="txt"><b>${condGoalText(c, c.at === 0 ? startLevel : null)}</b>${note}${hint}</span>${when}</li>`;
+      }).join('');
+      $('rg-brief-go').onclick = () => { AudioManager.playSFX('button_click'); this.launchStage(); };
+      $('rg-brief-back').onclick = () => {
+        AudioManager.playSFX('button_click');
+        this.pendingStage = null;
+        $('rg-brief').classList.add('hidden');
       };
+      $('rg-brief').classList.remove('hidden');
+    },
+
+    launchStage() {
+      const { node, floor, startLevel, plan } = this.pendingStage;
+      this.pendingStage = null;
+      $('rg-brief').classList.add('hidden');
+      const conds = plan.map(c => ({ ...c, state: 'pending' }));
+      this.stage = {
+        nodeId: node.id, type: node.type, floor, startLevel, conds,
+        elapsed: 0, kills: 0,
+        bounty: PIRATE_BOUNTY_BASE + floor * PIRATE_BOUNTY_PER_FLOOR,
+      };
+      const banned = conds.filter(c => c.at === 0 && c.kind === 'nopiece')
+        .flatMap(c => NOPIECE_VARIANTS[c.variant].pieces);
       this.inStage = true;
       startGame(node.type === 'pirate' ? 'pirate' : 'mine', {
         startLevel,
         rogue: true,
-        pirateTimeTrigger: 8,           // ship shows up quickly in a pirate stage
+        levelBySkill: true,          // hidden skill coefficient drives the level
+        bannedPieces: banned,
+        pirateTimeTrigger: 6,        // ships keep coming in a pirate stage
       });
+      conds.filter(c => c.at === 0).forEach(c => this._activate(c, true));
       this.updateStagePanel();
+    },
+
+    _activate(c, atStart) {
+      const st = this.stage;
+      c.state = 'active';
+      c.level = level;
+      switch (c.kind) {
+        case 'score':   c.base = score; c.target = scoreTargetFor(level); break;
+        case 'survive': c.base = st.elapsed; c.target = c.seconds; break;
+        case 'pirate':  c.base = st.kills; c.target = c.count; break;
+        case 'gem':     c.base = totalGemsCollected; c.target = level; break;
+        case 'level':
+          if (level >= 30) { c.state = 'skipped'; break; }   // not offered at level 30
+          c.target = levelTargetFor(level); break;
+        case 'nopiece':
+          if (!atStart) applyBannedPieces(NOPIECE_VARIANTS[c.variant].pieces);
+          break;
+      }
+      if (!atStart) {
+        this._banner(c.state === 'skipped'
+          ? `${COND_INFO[c.kind].icon} 조건 생략 (이미 레벨 30)`
+          : `조건 추가! ${COND_INFO[c.kind].icon} ${condGoalText(c, c.level)}`);
+        AudioManager.playSFX('warning');
+      }
+    },
+
+    // Current value / done flag of an active condition
+    _condProgress(c) {
+      const st = this.stage;
+      switch (c.kind) {
+        case 'score':   { const v = Math.max(0, score - c.base); return { v, done: v >= c.target, txt: `${fmt(v)} / ${fmt(c.target)}` }; }
+        case 'survive': { const v = st.elapsed - c.base; return { v, done: v >= c.target, txt: `${Math.max(0, c.target - v)}초 남음` }; }
+        case 'pirate':  { const v = st.kills - c.base; return { v, done: v >= c.target, txt: `${Math.min(v, c.target)} / ${c.target}척` }; }
+        case 'level':   return { v: level, done: level >= c.target, txt: `Lv ${level} / ${c.target}` };
+        case 'gem':     { const v = totalGemsCollected - c.base; return { v, done: v >= c.target, txt: `${Math.min(v, c.target)} / ${c.target}개` }; }
+        case 'nopiece': return { v: 1, done: true, txt: '봉인 적용 중' };
+      }
+      return { v: 0, done: false, txt: '' };
+    },
+
+    _checkClear() {
+      if (!this.inStage) return;
+      const active = this.stage.conds.filter(c => c.state === 'active' || c.state === 'done');
+      for (const c of active) if (c.state === 'active' && this._condProgress(c).done) c.state = 'done'; // latch
+      const live = active.filter(c => c.state !== 'skipped');
+      if (live.length && live.every(c => c.state === 'done')) this._finishStage('clear');
+      else this.updateStagePanel();
+    },
+
+    // Called once per second by tetris.js while a stage is running
+    onTick() {
+      if (!this.inStage) return;
+      const st = this.stage;
+      st.elapsed++;
+      st.conds.filter(c => c.state === 'pending' && c.at <= st.elapsed).forEach(c => this._activate(c, false));
+      this._checkClear();
     },
 
     updateStagePanel() {
       if (!this.stage) return;
-      const s = this.stage;
-      const goal = $('rogue-goal'), hint = $('rogue-goal-hint'), pts = $('rogue-run-points');
-      if (s.type === 'mine') {
-        goal.textContent = `${Math.min(lines, s.goalLines)} / ${s.goalLines} 줄`;
-        hint.textContent = '목표 줄 수를 제거하면 클리어';
-      } else {
-        goal.textContent = '해적선 격추';
-        hint.textContent = `격추 시 현상금 +${fmt(s.bounty)} P`;
+      const st = this.stage;
+      const box = $('rogue-conds');
+      if (box) {
+        box.innerHTML = st.conds.map(c => {
+          const info = COND_INFO[c.kind];
+          let status = '', cls = c.state;
+          if (c.state === 'pending') status = `${Math.max(0, c.at - st.elapsed)}초 후 추가`;
+          else if (c.state === 'skipped') status = '생략';
+          else status = c.state === 'done' ? '달성 ✓' : this._condProgress(c).txt;
+          const goal = condGoalText(c, c.state === 'pending' ? null : c.level);
+          return `<div class="rc-row ${cls}"><span class="rc-ico">${info.icon}</span>
+            <div class="rc-body"><div class="rc-goal">${goal}</div><div class="rc-status">${status}</div></div></div>`;
+        }).join('');
       }
-      pts.textContent = `${fmt(this.run.points)} P`;
+      const pts = $('rogue-run-points');
+      if (pts) pts.textContent = `${fmt(this.run.points)} P`;
+    },
+
+    _banner(text) {
+      const el = $('rogue-banner');
+      if (!el) return;
+      el.textContent = text;
+      el.classList.remove('hidden', 'show');
+      void el.offsetWidth;
+      el.classList.add('show');
+      clearTimeout(this._bannerTmr);
+      this._bannerTmr = setTimeout(() => el.classList.add('hidden'), 2600);
     },
 
     _haltGame() {
@@ -464,36 +656,42 @@
       if (gameMode === 'pirate') endPirateShip();
       AudioManager.stopAllBGM();
       $('pause-overlay').classList.add('hidden');
+      const b = $('rogue-banner'); if (b) b.classList.add('hidden');
     },
 
-    onLinesCleared() {
-      if (!this.inStage || this.stage.type !== 'mine') return;
-      this.updateStagePanel();
-      if (lines >= this.stage.goalLines) this._finishStage('clear');
+    _rememberLevel() {
+      this.run.lastLevel = level;
+      try { localStorage.setItem('tetris_rogue_lastLevel', String(level)); } catch (e) {}
     },
 
-    // returns true when the result was consumed by the roguelike stage
+    onLinesCleared() { this._checkClear(); },
+
+    // Pirate ship result inside a roguelike stage. Kills count toward condition 3;
+    // misses fall through to the normal rule (3 misses = failure).
     onPirateResult(killed) {
       if (!this.inStage || this.stage.type !== 'pirate') return false;
-      this._finishStage(killed ? 'kill' : 'miss');
-      return true;
+      resetPirateTriggers();                      // short breather before the next ship
+      if (killed) { this.stage.kills++; this._checkClear(); }
+      return false;
     },
 
     _finishStage(result) {
       this.inStage = false;
       this._haltGame();
+      this._rememberLevel();
       const s = this.stage;
       const stageScore = Math.max(0, score);
-      const bonus = result === 'kill' ? s.bounty : 0;
+      const bonus = s.kills * s.bounty;
       const earned = stageScore + bonus;
       this.run.points += earned;
       this.run.earned += earned;
       this.run.stagesCleared++;
-      if (result === 'kill') this.run.piratesKilled++;
-      const title = result === 'clear' ? '⛏ 채굴 완료!' : result === 'kill' ? '☠ 해적선 격추!' : '해적선을 놓쳤다…';
+      this.run.piratesKilled += s.kills;
+      const title = s.type === 'pirate' ? '☠ 해적선 스테이지 클리어!' : '⛏ 채굴 완료!';
       const body = `
+        <p>클리어 시간 <b>${s.elapsed}초</b> · 도달 레벨 <b>${level}</b></p>
         <p>스테이지 점수 <b>+${fmt(stageScore)} P</b></p>
-        ${bonus ? `<p>현상금 <b>+${fmt(bonus)} P</b></p>` : ''}
+        ${bonus ? `<p>현상금 ${s.kills}척 <b>+${fmt(bonus)} P</b></p>` : ''}
         <p class="rg-total">보유 포인트 <b>${fmt(this.run.points)} P</b></p>`;
       this._stageOverlay(title, body, '지도로 돌아가기', () => this.completeNode(s.nodeId));
     },
@@ -501,8 +699,11 @@
     onStageFailed() {
       this.inStage = false;
       this._haltGame();
+      this._rememberLevel();
+      const reason = gameMode === 'pirate' && pirateMissCount >= PIRATE_MAX_MISS
+        ? `해적선을 ${PIRATE_MAX_MISS}번 놓쳤다…` : '블록이 천장에 닿았다…';
       this._stageOverlay('탐사 실패', `
-        <p>블록이 천장에 닿았다…</p>
+        <p>${reason}</p>
         <p>이동한 칸 <b>${this.run.path.length}</b> · 남은 포인트 <b>${fmt(this.run.points)} P</b></p>`,
         '메뉴로', () => { this.abandon(); showMenu(); });
     },
@@ -616,7 +817,7 @@
     },
 
     _closeModals() {
-      ['rg-event', 'rg-result', 'rg-acquire'].forEach(id => { const el = $(id); if (el) el.classList.add('hidden'); });
+      ['rg-event', 'rg-result', 'rg-acquire', 'rg-brief'].forEach(id => { const el = $(id); if (el) el.classList.add('hidden'); });
     },
 
     // ── DOM construction (once) ──
@@ -655,6 +856,21 @@
             </div>
           </div>
           <div id="rg-acquire" class="rg-acquire hidden"></div>
+        </div>
+
+        <div id="rg-brief" class="rg-modal hidden">
+          <div class="rg-brief-card">
+            <div class="rg-brief-type" id="rg-brief-type"></div>
+            <h2 id="rg-brief-title"></h2>
+            <div class="rg-brief-meta" id="rg-brief-meta"></div>
+            <ol class="rg-brief-list" id="rg-brief-list"></ol>
+            <p class="rg-brief-rule">활성화된 조건을 <b>모두</b> 달성하면 즉시 클리어!<br>
+              시간이 지나면 조건이 추가됩니다 · 블록이 천장에 닿으면 탐사 실패</p>
+            <div class="rg-brief-btns">
+              <button class="btn btn-menu" id="rg-brief-back">돌아가기</button>
+              <button class="btn btn-resume" id="rg-brief-go">출발!</button>
+            </div>
+          </div>
         </div>
 
         <div id="rg-result" class="rg-modal hidden">
@@ -720,6 +936,9 @@
   // Exposed for debugging / tests
   Rogue._generateMap = generateMap;
   Rogue._routeStats = routeStats;
+  Rogue._planStage = planStage;
+  Rogue._stageStartLevel = stageStartLevel;
+  Rogue._condGoalText = condGoalText;
   Rogue.LICENSE_TYPES = LICENSE_TYPES;
   Rogue.LICENSE_GRADES = LICENSE_GRADES;
   Rogue.START_POINTS = ROGUE_START_POINTS;
