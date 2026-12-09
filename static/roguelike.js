@@ -642,6 +642,7 @@
         levelBySkill: true,          // hidden skill coefficient drives the level
         bannedPieces: banned,
         mods,                        // license effects
+        rising: true,                // every roguelike stage uses rising-mode rows
         pirateTimeTrigger: 6,        // ships keep coming in a pirate stage
       });
       conds.filter(c => c.at === 0).forEach(c => this._activate(c, true));
@@ -978,7 +979,8 @@
             <h2 id="rg-brief-title"></h2>
             <div class="rg-brief-meta" id="rg-brief-meta"></div>
             <ol class="rg-brief-list" id="rg-brief-list"></ol>
-            <p class="rg-brief-rule">활성화된 조건을 <b>모두</b> 달성하면 즉시 클리어!<br>
+            <p class="rg-brief-rule">⬆ 모든 스테이지는 <b>라이징 방식</b> — 아래에서 블록 줄이 올라옵니다<br>
+              활성화된 조건을 <b>모두</b> 달성하면 즉시 클리어!<br>
               시간이 지나면 조건이 추가됩니다 · 블록이 천장에 닿으면 탐사 실패</p>
             <div class="rg-brief-btns">
               <button class="btn btn-menu" id="rg-brief-back">돌아가기</button>

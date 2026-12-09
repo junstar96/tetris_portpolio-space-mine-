@@ -348,6 +348,11 @@ let scoreCarry = 0;
 //   repairUses    : 수리공 – top-outs survived per stage
 const DEFAULT_MODS = { scoreMult: 1, gemScoreBonus: 0, gemReqReduce: 0, bountyBonus: 0, repairUses: 0 };
 let rogueMods = { ...DEFAULT_MODS };
+
+// Rising mechanics (rows slide up from below) also run in other modes when
+// startGame(..., { rising: true }) is used – every roguelike stage does this.
+let risingForced = false;
+function isRisingActive() { return gameMode === 'rising' || risingForced; }
 let repairLeft = 0;
 
 function scalePoints(base) {
@@ -951,7 +956,7 @@ function drawBoard() {
   }
 
   // Rising mode: compute vertical slide offset
-  const slideY = (gameMode === 'rising') ? risingSlideOffset : 0;
+  const slideY = isRisingActive() ? risingSlideOffset : 0;
 
   // Clip to board area so sliding cells don't overflow
   if (slideY > 0) {
@@ -975,7 +980,7 @@ function drawBoard() {
   }
 
   // Rising mode: draw the pending row sliding up from below
-  if (gameMode === 'rising' && risingPendingRow && slideY > 0) {
+  if (isRisingActive() && risingPendingRow && slideY > 0) {
     for (let c = 0; c < COLS; c++) {
       if (risingPendingRow[c]) {
         const drawY = ROWS * CELL - slideY;
@@ -1024,7 +1029,7 @@ function drawBoard() {
   }
 
   // Rising mode: flash on bottom row when new row pushed
-  if (gameMode === 'rising' && risingFlashTime > 0) {
+  if (isRisingActive() && risingFlashTime > 0) {
     const elapsed = performance.now() - risingFlashTime;
     if (elapsed < 300) {
       const alpha = Math.max(0, 1 - elapsed / 300) * 0.5;
@@ -1034,7 +1039,7 @@ function drawBoard() {
   }
 
   // Rising mode: draw a rising progress glow at the bottom edge
-  if (gameMode === 'rising' && slideY > 0) {
+  if (isRisingActive() && slideY > 0) {
     // Glowing line at the exact emerging point
     const glowAlpha = Math.min(0.4, slideY / CELL * 0.5);
     ctx.fillStyle = `rgba(255, 80, 30, ${glowAlpha})`;
@@ -1048,12 +1053,13 @@ function drawBoard() {
   }
 
   // Rising mode: badge + speed indicator
-  if (gameMode === 'rising') {
+  if (isRisingActive()) {
     ctx.save();
     ctx.font = '10px "Press Start 2P", monospace';
     ctx.fillStyle = 'rgba(255, 100, 50, 0.4)';
     ctx.textAlign = 'right';
-    ctx.fillText('RISING', canvas.width - 6, 14);
+    if (gameMode === 'rising') ctx.fillText('RISING', canvas.width - 6, 14);
+    else ctx.fillText('RISING', canvas.width - 6, 28);   // below the PIRATE / MINE badge
     // Show speed as visual urgency indicator
     if (risingSpeed <= 3.0) {
       const urgency = (3.0 - risingSpeed) / 1.0; // 0..1 as speed 3→2
@@ -1185,7 +1191,7 @@ function updateTimer() {
   }
 
   // Rising mode: update speed based on time + level
-  if (gameMode === 'rising' && isPlaying && !isPaused) {
+  if (isRisingActive() && isPlaying && !isPaused) {
     updateRisingSpeed();
   }
 
@@ -1257,7 +1263,7 @@ function gameLoop(timestamp) {
   }
 
   // Rising mode: smooth slide-up
-  if (gameMode === 'rising' && frameDelta > 0 && frameDelta < 500) {
+  if (isRisingActive() && frameDelta > 0 && frameDelta < 500) {
     // Ensure pending row exists
     if (!risingPendingRow) {
       risingPendingRow = generateRisingRow();
@@ -1295,6 +1301,7 @@ function startGame(mode, opts = {}) {
   gameMode = mode || 'pirate';
   const startLevel = Difficulty.clampLevel((opts && opts.startLevel) | 0 || 1);
   rogueMods = { ...DEFAULT_MODS, ...((opts && opts.mods) || {}) };
+  risingForced = !!(opts && opts.rising);
   repairLeft = rogueMods.repairUses;
   switchScreen('game-screen');
   initCanvases();
@@ -1368,7 +1375,7 @@ function startGame(mode, opts = {}) {
 
   // Show/hide rising panel
   const risingPanel = document.getElementById('rising-panel');
-  if (risingPanel) risingPanel.style.display = gameMode === 'rising' ? 'block' : 'none';
+  if (risingPanel) risingPanel.style.display = isRisingActive() ? 'block' : 'none';
 
   // Update retry button to remember mode
   const retryBtn = document.getElementById('retry-btn');
@@ -1380,7 +1387,7 @@ function startGame(mode, opts = {}) {
   updateUI();
   document.getElementById('time-display').textContent = '0초';
   drawHoldPreview();
-  if (gameMode === 'rising') updateRisingUI();
+  if (isRisingActive()) updateRisingUI();
 
   // Hide overlays
   document.getElementById('pause-overlay').classList.add('hidden');
@@ -2218,7 +2225,7 @@ function commitRisingRow() {
   // Check if pushing up would cause game over
   for (let c = 0; c < COLS; c++) {
     if (board[0][c] !== 0) {
-      gameOver();
+      gameOver('topout');
       return;
     }
   }
@@ -2244,7 +2251,7 @@ function commitRisingRow() {
         }
       }
       if (!isValid(currentPiece, 0, 0)) {
-        gameOver();
+        gameOver('topout');
         return;
       }
     }
