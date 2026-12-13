@@ -52,6 +52,49 @@
   const INVENTORY_SLOTS = 36;               // 6 × 6
   const INV_W = 882, INV_H = 889;           // inventory_inside image size
   const INV_INNER = [74, 87, 801, 796];     // inner plate (x0, y0, x1, y1)
+  // item_introduce window (768×1024): image box on top, 3-part text box below
+  const INTRO_W = 768, INTRO_H = 1024;
+  const INTRO_IMG = [217, 148, 547, 309];   // top window (x0, y0, x1, y1)
+  const INTRO_TXT = [160, 472, 607, 836];   // bottom window inner area
+
+  // ─── ITEMS ───  (effects are descriptive for now; logic comes later)
+  const ITEM_DIR = ASSET + 'items/';
+  const ITEMS = {
+    cats_eye:     { name: '캣츠아이',          effect: '점수 5% 추가 획득',
+                    desc: "그렇게 비싼 보석은 아니지만 이 근처에 서성이는 '광대'를 상대할 때 쓸모 있다는 소문이 있다." },
+    figure:       { name: '우주 아이돌 피규어', effect: '점수 5% 추가 획득',
+                    desc: '먼 옛날 이름이 잊혀진 별에서부터 날아온 비행체에 타고 있던 그림에서 시작된 아이돌, 전 우주 제패 중' },
+    encient_coin: { name: '상평통보',          effect: '점수 5% 추가 획득',
+                    desc: '한 동안 유행하던 고대의 동전, 어디서 왔는지는 아무도 모른다.' },
+    old_music:    { name: '전축',              effect: '하강 속도 5% 감소',
+                    desc: '음악은 들을 수 없지만 있기만 해도 여유로워진다.' },
+    living_seed:  { name: '우주괴수의 XX',      effect: '줄을 2줄 이상 제거 시 즉시 보석 생성',
+                    desc: '잘 때 조심하자.' },
+    lucky_star:   { name: '행운의 별',          effect: '점수 소비 시 1회 무료 사용 후 제거',
+                    desc: '이게 있으면 어떤 일도 어떻게든 해결된다고 한다.' },
+    unlucky_star: { name: '불운의 별',          effect: '점수 소비 시 1회 200%~300% 추가 소비 후 제거됨 (0점까지 떨어질 수 있음)',
+                    desc: '가지기 싫어도 달라 붙는다. 최악의 사태를 방지하려면 액땜을 빨리 하자.' },
+    monster_nail: { name: '우주괴수의 손톱',    effect: '줄을 4줄 제거 시 화면 전체 클리어 (제거한 줄의 수 만큼 점수 획득)',
+                    desc: '어디엔가 존재하는 우주 괴수의 손톱, 위험할 수 있으니 조심하자.' },
+    old_book:     { name: '오래된 잡지',        effect: '특정 이벤트에 유효함',
+                    desc: '쓰레기 더미에서 찾은 것 중에서 쓸모가 크게 있는 건 아니지만 어쩌겠나. 나중을 위해 가지고 있어 보자.' },
+    policy:       { name: '보험설계서',         effect: '점수가 부족할 시 해당 점수 지불을 대신 해주고 제거',
+                    desc: '우주 여행하는 데 이거 없으면 미친 짓이지.' },
+    rare_seed:    { name: '희귀한 종자',        effect: '점수 획득 20% 증가',
+                    desc: '이젠 멸종한 식물의 씨앗이라고 한다. 소중히 간직하자.' },
+    repair_box:   { name: '수리상자',           effect: '특정 이벤트에 유효함',
+                    desc: '우주를 여행하는 자들에겐 언제나 준비성이 요구된다.' },
+    robot_canary: { name: '카나리아',           effect: '?칸에 마우스를 대면 그 칸이 무엇인지 알려준다',
+                    desc: '과거엔 산 채로 데리고 다녔다는데 산 놈은 귀여웠을까?' },
+    tenken_drill: { name: '신기한 드릴 파편',   effect: '스테이지 패배 시 클리어 판정 후 아이템 제거',
+                    desc: '이 일대에 채굴하고 남은 걸까? 그렇다고 치기엔 뭔가 열혈의 기운이 느껴지는데?' },
+    trash:        { name: '쓰레기',             effect: '쓰레기', desc: '쓰레기' },
+    water_chip:   { name: '워터칩',             effect: '보석 채굴 시 점수 계수 x 10',
+                    desc: '카세트 뭐시기인가 하는 영화 장르에서 따온 소품이라고 하는데 보석 제조에 쓸모 있는 건 뭔 경우일까.' },
+  };
+  Object.keys(ITEMS).forEach(id => { ITEMS[id].id = id; ITEMS[id].icon = ITEM_DIR + id + '.webp'; });
+  const esc = t => String(t == null ? '' : t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
   const BTN_IMG = { ok: ASSET + 'btn_blue.webp', poor: ASSET + 'btn_red.webp', locked: ASSET + 'btn_black.webp' };
 
   // ─── LICENSES ───
@@ -459,8 +502,8 @@
     renderInventory() {
       const inv = this.run ? this.run.inventory : [];
       $('rg-inv-grid').innerHTML = inv.map((it, i) => it
-        ? `<div class="rg-inv-slot has-item" data-slot="${i}" title="${it.name || ''}">
-             ${it.icon ? `<img src="${it.icon}" alt="">` : ''}<span class="rg-inv-name">${it.name || ''}</span>
+        ? `<div class="rg-inv-slot has-item" data-slot="${i}" title="${esc(it.name)}" onclick="Rogue.openItemInfo(${i})">
+             ${it.icon ? `<img src="${esc(it.icon)}" alt="">` : ''}<span class="rg-inv-name">${esc(it.name)}</span>
              ${it.count > 1 ? `<span class="rg-inv-count">${it.count}</span>` : ''}</div>`
         : `<div class="rg-inv-slot" data-slot="${i}"></div>`).join('');
       const used = inv.filter(Boolean).length;
@@ -470,14 +513,35 @@
     /** Put an item in the first empty slot. item = { id, name, icon?, count? }. Returns slot index or -1. */
     addItem(item) {
       if (!this.run) return -1;
+      if (typeof item === 'string') item = { id: item };
+      const base = (item && ITEMS[item.id]) || {};
       const i = this.run.inventory.findIndex(x => !x);
-      if (i >= 0) this.run.inventory[i] = { count: 1, ...item };
+      if (i >= 0) this.run.inventory[i] = { count: 1, ...base, ...item };
       if (!$('rg-inv').classList.contains('hidden')) this.renderInventory();
       return i;
     },
 
-    // Back one level: inventory → ship UI → map. Returns true if something closed.
+    /** Debug helper: fill the inventory with one of every catalog item. */
+    giveAllItems() { Object.keys(ITEMS).forEach(id => this.addItem(id)); },
+
+    // Item description window (item_introduce): image / name / effect / description
+    openItemInfo(slot) {
+      const it = this.run && this.run.inventory[slot];
+      if (!it) return;
+      AudioManager.playSFX('button_click');
+      const def = ITEMS[it.id] || {};
+      const icon = it.icon || def.icon;
+      $('rg-intro-img').innerHTML = icon ? `<img src="${esc(icon)}" alt="">` : '';
+      $('rg-intro-name').textContent = it.name || def.name || '';
+      $('rg-intro-effect').textContent = it.effect || def.effect || '';
+      $('rg-intro-desc').textContent = it.desc || def.desc || '';
+      this._fitIntro();
+      $('rg-intro').classList.remove('hidden');
+    },
+
+    // Back one level: item info → inventory → ship UI → map. Returns true if something closed.
     shipBack() {
+      if (!$('rg-intro').classList.contains('hidden')) { $('rg-intro').classList.add('hidden'); AudioManager.playSFX('button_click'); return true; }
       if (!$('rg-inv').classList.contains('hidden')) { $('rg-inv').classList.add('hidden'); AudioManager.playSFX('button_click'); return true; }
       if (!$('rg-ship').classList.contains('hidden')) { $('rg-ship').classList.add('hidden'); AudioManager.playSFX('button_click'); return true; }
       return false;
@@ -490,6 +554,13 @@
       el.style.width = w + 'px';
       el.style.height = (w * SHIP_UI_H / SHIP_UI_W) + 'px';
       el.style.fontSize = (w / SHIP_UI_W * 16) + 'px';
+    },
+    _fitIntro() {
+      const el = $('rg-intro-panel'); if (!el) return;
+      const w = Math.min(window.innerWidth * 0.9, INTRO_W * 0.8, (window.innerHeight - 90) * INTRO_W / INTRO_H);
+      el.style.width = w + 'px';
+      el.style.height = (w * INTRO_H / INTRO_W) + 'px';
+      el.style.fontSize = (w / INTRO_W * 16) + 'px';
     },
     _fitInventory() {
       const el = $('rg-inv-panel'); if (!el) return;
@@ -1030,7 +1101,7 @@
     },
 
     _closeModals() {
-      ['rg-event', 'rg-result', 'rg-acquire', 'rg-brief', 'rg-ship', 'rg-inv'].forEach(id => { const el = $(id); if (el) el.classList.add('hidden'); });
+      ['rg-event', 'rg-result', 'rg-acquire', 'rg-brief', 'rg-ship', 'rg-inv', 'rg-intro'].forEach(id => { const el = $(id); if (el) el.classList.add('hidden'); });
     },
 
     // ── DOM construction (once) ──
@@ -1129,10 +1200,26 @@
             <div class="rg-inv-count" id="rg-inv-count"></div>
           </div>
           <button class="btn btn-menu rg-back-btn" onclick="Rogue.shipBack()">← 돌아가기</button>
+        </div>
+
+        <div id="rg-intro" class="rg-modal rg-intro-modal hidden">
+          <div class="rg-intro-panel" id="rg-intro-panel">
+            <div class="rg-intro-img" id="rg-intro-img"
+              style="left:${pct(INTRO_IMG[0], INTRO_W)};top:${pct(INTRO_IMG[1], INTRO_H)};width:${pct(INTRO_IMG[2] - INTRO_IMG[0], INTRO_W)};height:${pct(INTRO_IMG[3] - INTRO_IMG[1], INTRO_H)}"></div>
+            <div class="rg-intro-txt"
+              style="left:${pct(INTRO_TXT[0], INTRO_W)};top:${pct(INTRO_TXT[1], INTRO_H)};width:${pct(INTRO_TXT[2] - INTRO_TXT[0], INTRO_W)};height:${pct(INTRO_TXT[3] - INTRO_TXT[1], INTRO_H)}">
+              <div class="rg-intro-name" id="rg-intro-name"></div>
+              <div class="rg-intro-sep"></div>
+              <div class="rg-intro-effect" id="rg-intro-effect"></div>
+              <div class="rg-intro-sep"></div>
+              <div class="rg-intro-desc" id="rg-intro-desc"></div>
+            </div>
+          </div>
+          <button class="btn btn-menu rg-back-btn" onclick="Rogue.shipBack()">← 돌아가기</button>
         </div>`;
       $('rg-map').addEventListener('click', e => this.onMapClick(e));
       window.addEventListener('resize', () => {
-        this._fitEventPanel(); this._fitShip(); this._fitInventory(); this._sizeShipIcon();
+        this._fitEventPanel(); this._fitShip(); this._fitInventory(); this._fitIntro(); this._sizeShipIcon();
       });
       // ESC = back (inventory → ship UI → map)
       document.addEventListener('keydown', e => {
@@ -1202,6 +1289,7 @@
   Rogue._stageStartLevel = stageStartLevel;
   Rogue._licenseMods = licenseMods;
   Rogue.INVENTORY_SLOTS = INVENTORY_SLOTS;
+  Rogue.ITEMS = ITEMS;
   Rogue._condGoalText = condGoalText;
   Rogue.LICENSE_TYPES = LICENSE_TYPES;
   Rogue.LICENSE_GRADES = LICENSE_GRADES;

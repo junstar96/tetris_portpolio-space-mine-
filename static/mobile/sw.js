@@ -1,4 +1,4 @@
-const CACHE_NAME = 'tetris-pirate-v4';
+const CACHE_NAME = 'tetris-pirate-v5';
 const ASSETS = [
   '/mobile/',
   '/mobile/index.html',

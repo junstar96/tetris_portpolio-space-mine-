@@ -277,11 +277,10 @@ const SHAPES = {
 
 const PIECE_NAMES = ['Z','J','O','S','T','I','L'];
 
-// Wall kick data (SRS simplified)
-const WALL_KICKS = [
-  [0, 0], [-1, 0], [1, 0], [0, -1], [-1, -1], [1, -1], [0, 1], [-1, 1], [1, 1],
-  [-2, 0], [2, 0],
-];
+// Wall kicks: horizontal only. Vertical kicks (up/down) were removed together
+// with T-spin/twist behaviour — a rotation can no longer pull a piece down into
+// an overhang or push it up a row.
+const WALL_KICKS = [[0, 0], [-1, 0], [1, 0], [-2, 0], [2, 0]];
 
 // Scoring
 const LINE_SCORES = [0, 100, 300, 500, 800]; // 0,1,2,3,4 lines
@@ -327,7 +326,7 @@ let dropSpeed = 800;
 let lastDrop = 0;
 let animFrame = null;
 let lockDelay = 0;
-let lockLimit = 2000; // ms before lock (2s for T-spin etc.)
+let lockLimit = 2000; // ms a resting piece can still slide before it locks
 let lockMoveCount = 0;       // how many times lock delay was reset by move/rotate
 const LOCK_MOVE_LIMIT = 15;  // max resets allowed (standard guideline)
 let lineFlashRows = [];

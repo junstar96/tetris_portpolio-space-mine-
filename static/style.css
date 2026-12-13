@@ -1070,3 +1070,34 @@ html, body {
   position: absolute; right: 9%; bottom: 3.2%;
   font-family: 'Press Start 2P', monospace; font-size: 0.9em; color: #ffe39a; text-shadow: 0 1px 2px #000;
 }
+
+/* Item description window (item_introduce) */
+.rg-intro-modal { z-index: 230; flex-direction: column; gap: 14px; }
+.rg-intro-panel {
+  position: relative; background: url('roguelike/ship/item_introduce.webp') center / 100% 100% no-repeat;
+  animation: fadeInUp 0.25s ease;
+}
+.rg-intro-img { position: absolute; display: flex; align-items: center; justify-content: center; padding: 0.6em; box-sizing: border-box; }
+.rg-intro-img img { max-width: 100%; max-height: 100%; object-fit: contain; filter: drop-shadow(0 0 0.6em rgba(255, 220, 120, 0.35)); }
+.rg-intro-txt {
+  position: absolute; box-sizing: border-box; padding: 1em 1.1em;
+  display: flex; flex-direction: column; gap: 0.7em; overflow-y: auto; color: #e9f1ff;
+}
+.rg-intro-name {
+  font-family: 'GameItem', 'Noto Sans KR', sans-serif; font-size: 2.2em; text-align: center;
+  color: #ffe08a; text-shadow: 0 0 0.4em rgba(255, 200, 80, 0.5), 0 2px 3px #000;
+}
+.rg-intro-sep {
+  flex: 0 0 auto; height: 0.14em; border-radius: 1em;
+  background: linear-gradient(90deg, transparent, rgba(255, 215, 110, 0.9), transparent);
+}
+.rg-intro-effect {
+  font-family: 'GameNormal', 'Noto Sans KR', sans-serif; font-size: 1.5em; line-height: 1.45;
+  text-align: center; color: #8dffa0; text-shadow: 0 1px 2px #000;
+}
+.rg-intro-desc {
+  font-family: 'GameNormal', 'Noto Sans KR', sans-serif; font-size: 1.35em; line-height: 1.6;
+  color: #c9d6ee; text-shadow: 0 1px 2px #000; word-break: keep-all;
+}
+.rg-inv-slot.has-item { cursor: pointer; }
+.rg-inv-slot.has-item:hover { transform: scale(1.05); }
