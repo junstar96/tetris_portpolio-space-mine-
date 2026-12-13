@@ -36,6 +36,22 @@
 
   const ASSET = 'roguelike/';
   const EVENT_TEXT_DELAY = 1000;           // ms between the event image and its text
+
+  // ─── SPACESHIP UI ───
+  const SHIP = ASSET + 'ship/';
+  const SHIP_UI_W = 1024, SHIP_UI_H = 683;   // spaceship_UI image size
+  // Gauge slots = the dark bars inside the gold frames (image px). The % text
+  // goes in the free space to the right of each bar, inside the same frame.
+  const SHIP_GAUGES = [
+    { id: 'reactor', label: '동력로', bar: [444, 54, 96, 31],  text: [546, 54, 70, 31] },
+    { id: 'engine',  label: '엔진',   bar: [65, 558, 104, 35], text: [175, 558, 84, 35] },
+    { id: 'weapon',  label: '무기',   bar: [436, 618, 101, 28], text: [543, 618, 84, 28] },
+  ];
+  const SHIP_GAUGE_BASE = 10;               // initial gauge %
+  const SHIP_GAUGE_PER_STAGE = 3;           // + per passed stage
+  const INVENTORY_SLOTS = 36;               // 6 × 6
+  const INV_W = 882, INV_H = 889;           // inventory_inside image size
+  const INV_INNER = [74, 87, 801, 796];     // inner plate (x0, y0, x1, y1)
   const BTN_IMG = { ok: ASSET + 'btn_blue.webp', poor: ASSET + 'btn_red.webp', locked: ASSET + 'btn_black.webp' };
 
   // ─── LICENSES ───
@@ -398,6 +414,7 @@
         piratesKilled: 0,
         // "previous play level" for the stage start-level formula (persists across runs)
         lastLevel: Number(localStorage.getItem('tetris_rogue_lastLevel')) || 1,
+        inventory: Array(INVENTORY_SLOTS).fill(null),   // items go here later
         lap: 0,                // 0..LAPS-1
         lapStagePlayed: false, // first stage of the current map already played?
         totalMoves: 0,
@@ -406,6 +423,89 @@
       this.inStage = false;
       this.stage = null;
       this.showMap();
+    },
+
+    // ═════════════════ SPACESHIP UI ═════════════════
+    // Gauge % = 10 + passed stages × 3, capped at 100 (functions come later)
+    shipGauge() {
+      const passed = this.run ? this.run.totalMoves : 0;
+      return Math.min(100, SHIP_GAUGE_BASE + passed * SHIP_GAUGE_PER_STAGE);
+    },
+
+    openShip() {
+      if (!this.run || this._transitioning || this.inStage) return;
+      AudioManager.playSFX('button_click');
+      this._fitShip();
+      this.renderShip();
+      $('rg-ship').classList.remove('hidden');
+    },
+
+    renderShip() {
+      const v = this.shipGauge();
+      SHIP_GAUGES.forEach(g => {
+        const fill = $(`rg-gauge-${g.id}`), txt = $(`rg-gauge-txt-${g.id}`);
+        if (fill) fill.style.width = v + '%';
+        if (txt) txt.textContent = v + '%';
+      });
+    },
+
+    openInventory() {
+      AudioManager.playSFX('button_click');
+      this._fitInventory();
+      this.renderInventory();
+      $('rg-inv').classList.remove('hidden');
+    },
+
+    renderInventory() {
+      const inv = this.run ? this.run.inventory : [];
+      $('rg-inv-grid').innerHTML = inv.map((it, i) => it
+        ? `<div class="rg-inv-slot has-item" data-slot="${i}" title="${it.name || ''}">
+             ${it.icon ? `<img src="${it.icon}" alt="">` : ''}<span class="rg-inv-name">${it.name || ''}</span>
+             ${it.count > 1 ? `<span class="rg-inv-count">${it.count}</span>` : ''}</div>`
+        : `<div class="rg-inv-slot" data-slot="${i}"></div>`).join('');
+      const used = inv.filter(Boolean).length;
+      $('rg-inv-count').textContent = `${used} / ${INVENTORY_SLOTS}`;
+    },
+
+    /** Put an item in the first empty slot. item = { id, name, icon?, count? }. Returns slot index or -1. */
+    addItem(item) {
+      if (!this.run) return -1;
+      const i = this.run.inventory.findIndex(x => !x);
+      if (i >= 0) this.run.inventory[i] = { count: 1, ...item };
+      if (!$('rg-inv').classList.contains('hidden')) this.renderInventory();
+      return i;
+    },
+
+    // Back one level: inventory → ship UI → map. Returns true if something closed.
+    shipBack() {
+      if (!$('rg-inv').classList.contains('hidden')) { $('rg-inv').classList.add('hidden'); AudioManager.playSFX('button_click'); return true; }
+      if (!$('rg-ship').classList.contains('hidden')) { $('rg-ship').classList.add('hidden'); AudioManager.playSFX('button_click'); return true; }
+      return false;
+    },
+
+    // Size the ship UI / inventory to the viewport (1em = 16 image px)
+    _fitShip() {
+      const el = $('rg-ship-panel'); if (!el) return;
+      const w = Math.min(window.innerWidth * 0.94, SHIP_UI_W * 1.25, (window.innerHeight - 40) * SHIP_UI_W / SHIP_UI_H);
+      el.style.width = w + 'px';
+      el.style.height = (w * SHIP_UI_H / SHIP_UI_W) + 'px';
+      el.style.fontSize = (w / SHIP_UI_W * 16) + 'px';
+    },
+    _fitInventory() {
+      const el = $('rg-inv-panel'); if (!el) return;
+      const w = Math.min(window.innerWidth * 0.9, INV_W, (window.innerHeight - 40) * INV_W / INV_H);
+      el.style.width = w + 'px';
+      el.style.height = (w * INV_H / INV_W) + 'px';
+      el.style.fontSize = (w / INV_W * 16) + 'px';
+    },
+
+    // Ship icon = 2 × the size of a map node (selection button)
+    _sizeShipIcon() {
+      const node = document.querySelector('#rg-map .rg-node:not(.rg-node--hub)');
+      const btn = $('rg-ship-btn');
+      if (!node || !btn) return;
+      const size = node.getBoundingClientRect().width * 2;
+      if (size > 0) btn.style.width = size + 'px';
     },
 
     // The event/choice fonts are large (Korean) – start loading them early
@@ -498,6 +598,7 @@
         html += `<div class="rg-player" style="left:${pct(START_PT.x, MAP_W)};top:${pct(START_PT.y, MAP_H)}"></div>`;
       }
       nodesEl.innerHTML = html;
+      this._sizeShipIcon();
     },
 
     renderSide() {
@@ -929,7 +1030,7 @@
     },
 
     _closeModals() {
-      ['rg-event', 'rg-result', 'rg-acquire', 'rg-brief'].forEach(id => { const el = $(id); if (el) el.classList.add('hidden'); });
+      ['rg-event', 'rg-result', 'rg-acquire', 'rg-brief', 'rg-ship', 'rg-inv'].forEach(id => { const el = $(id); if (el) el.classList.add('hidden'); });
     },
 
     // ── DOM construction (once) ──
@@ -937,10 +1038,15 @@
       if (this._built) return;
       this._built = true;
       const root = $('rogue-screen');
+      const pct = (v, total) => (v / total * 100).toFixed(3) + '%';
       root.innerHTML = `
         <div class="rg-layout">
           <aside class="rg-side">
-            <div class="rg-title">🗺️ 로그라이크</div>
+            <div class="rg-side-head">
+              <div class="rg-title">🗺️ 로그라이크</div>
+              <button class="rg-ship-btn" id="rg-ship-btn" title="우주선" onclick="Rogue.openShip()">
+                <img src="${SHIP}spaceship_manu.webp" alt="우주선"></button>
+            </div>
             <div class="panel-box"><div class="panel-label">보유 포인트</div>
               <div class="panel-value rg-points"><span id="rg-points">0</span><small> P</small></div></div>
             <div class="panel-box"><div class="panel-label">진행</div>
@@ -997,9 +1103,43 @@
           </div>
         </div>
         <div id="rg-toast" class="rg-toast"></div>
-        <div id="rg-fade" class="rg-fade hidden"><div class="rg-fade-text" id="rg-fade-text"></div></div>`;
+        <div id="rg-fade" class="rg-fade hidden"><div class="rg-fade-text" id="rg-fade-text"></div></div>
+
+        <div id="rg-ship" class="rg-modal rg-ship-modal hidden">
+          <div class="rg-ship-panel" id="rg-ship-panel">
+              <div class="rg-gauge" style="left:${pct(444, SHIP_UI_W)};top:${pct(54, SHIP_UI_H)};width:${pct(96, SHIP_UI_W)};height:${pct(31, SHIP_UI_H)}" title="동력로">
+                <div class="rg-gauge-fill" id="rg-gauge-reactor"></div></div>
+              <div class="rg-gauge-txt" id="rg-gauge-txt-reactor" style="left:${pct(546, SHIP_UI_W)};top:${pct(54, SHIP_UI_H)};width:${pct(70, SHIP_UI_W)};height:${pct(31, SHIP_UI_H)}"></div>
+              <div class="rg-gauge" style="left:${pct(65, SHIP_UI_W)};top:${pct(558, SHIP_UI_H)};width:${pct(104, SHIP_UI_W)};height:${pct(35, SHIP_UI_H)}" title="엔진">
+                <div class="rg-gauge-fill" id="rg-gauge-engine"></div></div>
+              <div class="rg-gauge-txt" id="rg-gauge-txt-engine" style="left:${pct(175, SHIP_UI_W)};top:${pct(558, SHIP_UI_H)};width:${pct(84, SHIP_UI_W)};height:${pct(35, SHIP_UI_H)}"></div>
+              <div class="rg-gauge" style="left:${pct(436, SHIP_UI_W)};top:${pct(618, SHIP_UI_H)};width:${pct(101, SHIP_UI_W)};height:${pct(28, SHIP_UI_H)}" title="무기">
+                <div class="rg-gauge-fill" id="rg-gauge-weapon"></div></div>
+              <div class="rg-gauge-txt" id="rg-gauge-txt-weapon" style="left:${pct(543, SHIP_UI_W)};top:${pct(618, SHIP_UI_H)};width:${pct(84, SHIP_UI_W)};height:${pct(28, SHIP_UI_H)}"></div>
+            <button class="rg-inv-btn" id="rg-inv-btn" title="인벤토리" onclick="Rogue.openInventory()">
+              <img src="${SHIP}spaceship_inventory.webp" alt="인벤토리"></button>
+          </div>
+          <button class="btn btn-menu rg-back-btn" onclick="Rogue.shipBack()">← 돌아가기</button>
+        </div>
+
+        <div id="rg-inv" class="rg-modal rg-inv-modal hidden">
+          <div class="rg-inv-panel" id="rg-inv-panel">
+            <div class="rg-inv-grid" id="rg-inv-grid"
+              style="left:${pct(INV_INNER[0], INV_W)};top:${pct(INV_INNER[1], INV_H)};width:${pct(INV_INNER[2] - INV_INNER[0], INV_W)};height:${pct(INV_INNER[3] - INV_INNER[1], INV_H)}"></div>
+            <div class="rg-inv-count" id="rg-inv-count"></div>
+          </div>
+          <button class="btn btn-menu rg-back-btn" onclick="Rogue.shipBack()">← 돌아가기</button>
+        </div>`;
       $('rg-map').addEventListener('click', e => this.onMapClick(e));
-      window.addEventListener('resize', () => this._fitEventPanel());
+      window.addEventListener('resize', () => {
+        this._fitEventPanel(); this._fitShip(); this._fitInventory(); this._sizeShipIcon();
+      });
+      // ESC = back (inventory → ship UI → map)
+      document.addEventListener('keydown', e => {
+        if (e.key !== 'Escape' && e.code !== 'Escape') return;
+        if (!$('rogue-screen').classList.contains('active')) return;
+        if (this.shipBack()) { e.preventDefault(); e.stopPropagation(); }
+      });
     },
   };
 
@@ -1061,6 +1201,7 @@
   Rogue._planStage = planStage;
   Rogue._stageStartLevel = stageStartLevel;
   Rogue._licenseMods = licenseMods;
+  Rogue.INVENTORY_SLOTS = INVENTORY_SLOTS;
   Rogue._condGoalText = condGoalText;
   Rogue.LICENSE_TYPES = LICENSE_TYPES;
   Rogue.LICENSE_GRADES = LICENSE_GRADES;
