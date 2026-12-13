@@ -17,6 +17,11 @@ class TetrisHandler(http.server.SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(Path(__file__).parent / "static"), **kwargs)
 
+    def end_headers(self):
+        # Always revalidate so updated game files are picked up immediately
+        self.send_header("Cache-Control", "no-cache")
+        super().end_headers()
+
     def do_GET(self):
         if self.path == "/api/scores":
             self.send_json_response(self._load_scores())

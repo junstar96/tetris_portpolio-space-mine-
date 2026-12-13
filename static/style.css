@@ -926,3 +926,147 @@ html, body {
 .rg-brief-rule b { color: #fff; }
 .rg-brief-btns { display: flex; gap: 12px; justify-content: center; }
 .rg-brief-btns .btn { min-width: 140px; padding: 12px 20px; font-size: 15px; }
+
+/* ═══ Custom fonts (uploaded) ═══ */
+@font-face { font-family: 'GameBold';   src: url('fonts/game_bold.woff2') format('woff2');   font-display: swap; }
+@font-face { font-family: 'GameNormal'; src: url('fonts/game_normal.woff2') format('woff2'); font-display: swap; }
+@font-face { font-family: 'GameItem';   src: url('fonts/game_item.woff2') format('woff2');   font-display: swap; }
+
+/* ═══ Stage goals: cleared → bold + green ═══ */
+.rc-row.done .rc-goal { color: var(--green); font-weight: 900; text-shadow: 0 0 6px rgba(59, 255, 110, 0.45); }
+.rogue-repair { font-size: 11px; color: #9fd4ff; margin-top: 8px; font-weight: 700; }
+
+/* ═══ Event panel text (1em = 16px of the 1024×572 art) ═══ */
+.rg-ev-title-wrap, .rg-ev-sub, .rg-ev-body, .rg-choice-box {
+  opacity: 0; transform: translateY(0.4em);
+  transition: opacity 0.6s ease, transform 0.6s ease;
+  pointer-events: none;
+}
+.rg-event-panel.text-on .rg-ev-title-wrap,
+.rg-event-panel.text-on .rg-ev-sub,
+.rg-event-panel.text-on .rg-ev-body,
+.rg-event-panel.text-on .rg-choice-box { opacity: 1; transform: none; pointer-events: auto; }
+.rg-event-panel.text-on .rg-ev-sub  { transition-delay: 0.15s; }
+.rg-event-panel.text-on .rg-ev-body { transition-delay: 0.3s; }
+.rg-event-panel.text-on .rg-choice-box { transition-delay: 0.45s; }
+
+.rg-ev-title-wrap {           /* art: title band around y≈75, x 60..960 */
+  position: absolute; left: 6%; right: 6%; top: 7.5%;
+  display: flex; align-items: center; gap: 1em;
+}
+.rg-ev-line { flex: 1; height: 0.12em; background: linear-gradient(90deg, transparent, #c9a45c, transparent); }
+.rg-ev-title {
+  font-family: 'GameBold', 'Noto Sans KR', sans-serif;
+  font-size: 2.6em; font-weight: 700; color: #f3ead8; white-space: nowrap; letter-spacing: 0.04em;
+  text-shadow: 0 0.08em 0.25em rgba(0, 0, 0, 0.8);
+}
+.rg-ev-sub {                  /* art: left text column x 70..490 */
+  position: absolute; left: 6.84%; top: 21.5%; width: 44%;
+  font-family: 'GameNormal', 'Noto Sans KR', sans-serif;
+  font-size: 1.3em; font-weight: 700; color: #f0c674;
+}
+.rg-ev-body {
+  position: absolute; left: 6.84%; top: 29%; width: 44%; height: 25%;
+  font-family: 'GameNormal', 'Noto Sans KR', sans-serif;
+  font-size: 1.05em; line-height: 1.6; color: #e6e9f0; word-break: keep-all;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8); overflow: hidden;
+}
+.rg-btn { font-family: 'GameNormal', 'Noto Sans KR', sans-serif; }
+.rg-btn-title.is-item { font-family: 'GameItem', 'Noto Sans KR', sans-serif; font-weight: 400; }
+
+/* License names / effects use the item font everywhere */
+.rg-lic-name, .rg-acquire-name, .rg-lic-grade { font-family: 'GameItem', 'Noto Sans KR', sans-serif; }
+.rg-lic-effect { font-size: 10px; color: var(--text-secondary); line-height: 1.35; margin-top: 2px; word-break: keep-all; }
+.rg-acquire-effect { font-family: 'GameNormal', 'Noto Sans KR', sans-serif; font-size: 14px; color: #cfe3ff; margin-top: 8px; }
+
+/* ═══ Blackout between maps ═══ */
+.rg-fade {
+  position: fixed; inset: 0; z-index: 400; background: #000;
+  display: flex; align-items: center; justify-content: center;
+  opacity: 0; transition: opacity 0.7s ease; pointer-events: all;
+}
+.rg-fade.hidden { display: none; }
+.rg-fade.on { opacity: 1; }
+.rg-fade-text { display: flex; flex-direction: column; align-items: center; gap: 10px; color: #fff; }
+.rg-fade-text b { font-family: 'Press Start 2P', monospace; font-size: 28px; color: #ffd36b; }
+.rg-fade-text span { font-family: 'GameNormal', 'Noto Sans KR', sans-serif; font-size: 16px; color: #cfd8ff; }
+
+/* ═══ Spaceship menu (status panel, top-right) ═══ */
+.rg-side-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.rg-side-head .rg-title { text-align: left; }
+.rg-ship-btn {
+  flex: none; width: 72px; aspect-ratio: 320 / 173;      /* JS sets width = 2 × map node */
+  padding: 0; border: none; background: none; cursor: pointer;
+  transition: transform 0.15s, filter 0.15s;
+  filter: drop-shadow(0 0 6px rgba(80, 200, 255, 0.45));
+}
+.rg-ship-btn img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.rg-ship-btn:hover { transform: scale(1.08); filter: drop-shadow(0 0 12px rgba(80, 220, 255, 0.9)); }
+
+/* Ship UI / inventory modals */
+.rg-ship-modal, .rg-inv-modal { flex-direction: column; gap: 14px; }
+.rg-inv-modal { z-index: 220; }
+.rg-ship-panel, .rg-inv-panel {
+  position: relative; background: center / 100% 100% no-repeat;
+  border-radius: 10px; animation: fadeInUp 0.25s ease;
+}
+.rg-ship-panel { background-image: url('roguelike/ship/spaceship_UI.webp'); box-shadow: 0 10px 50px rgba(0, 0, 0, 0.8); }
+.rg-inv-panel { background-image: url('roguelike/ship/inventory_inside.webp'); }
+.rg-back-btn {
+  position: fixed; right: 24px; bottom: 20px; z-index: 5;
+  min-width: 0; padding: 12px 22px; font-size: 15px;
+}
+
+/* Green gauges inside the frame slots */
+.rg-gauge {
+  position: absolute; overflow: hidden; border-radius: 0.2em;
+  background: rgba(0, 0, 0, 0.55); box-shadow: inset 0 0 0.3em rgba(0, 0, 0, 0.9);
+}
+.rg-gauge-fill {
+  height: 100%; width: 0;
+  background: linear-gradient(180deg, #8dff9e 0%, #2fdc4f 45%, #14a32f 100%);
+  box-shadow: 0 0 0.6em rgba(59, 255, 110, 0.7);
+  transition: width 0.6s ease;
+}
+.rg-gauge-txt {
+  position: absolute; display: flex; align-items: center; justify-content: center;
+  font-family: 'Press Start 2P', monospace; font-size: 1em; color: #7dff8f;
+  text-shadow: 0 0 0.4em rgba(59, 255, 110, 0.8), 0 1px 2px #000;
+}
+
+/* Inventory button (top-right of the ship UI) */
+.rg-inv-btn {
+  position: absolute; right: 2.5%; top: 3%; width: 12%; aspect-ratio: 320 / 240;
+  padding: 0; border: none; background: none; cursor: pointer;
+  filter: drop-shadow(0 0 0.5em rgba(80, 200, 255, 0.5));
+  transition: transform 0.15s, filter 0.15s;
+}
+.rg-inv-btn img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.rg-inv-btn:hover { transform: scale(1.08); filter: drop-shadow(0 0 0.9em rgba(80, 220, 255, 0.95)); }
+
+/* 36-slot inventory grid (6 × 6) on the inner plate */
+.rg-inv-grid {
+  position: absolute; display: grid;
+  grid-template-columns: repeat(6, 1fr); grid-template-rows: repeat(6, 1fr);
+  gap: 0.6em; padding: 0.8em;
+}
+.rg-inv-slot {
+  position: relative; border-radius: 0.4em;
+  background: rgba(5, 12, 30, 0.55); border: 0.12em solid rgba(140, 190, 255, 0.28);
+  box-shadow: inset 0 0 0.6em rgba(0, 0, 0, 0.7);
+  display: flex; align-items: center; justify-content: center;
+}
+.rg-inv-slot:hover { border-color: rgba(160, 220, 255, 0.75); }
+.rg-inv-slot img { width: 78%; height: 78%; object-fit: contain; }
+.rg-inv-name {
+  position: absolute; left: 0; right: 0; bottom: 0.2em; text-align: center;
+  font-family: 'GameItem', 'Noto Sans KR', sans-serif; font-size: 0.75em; color: #fff;
+  text-shadow: 0 1px 2px #000; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.rg-inv-slot .rg-inv-count {
+  position: absolute; right: 0.25em; top: 0.15em; font-size: 0.8em; font-weight: 900; color: #ffd36b;
+}
+.rg-inv-panel > .rg-inv-count {
+  position: absolute; right: 9%; bottom: 3.2%;
+  font-family: 'Press Start 2P', monospace; font-size: 0.9em; color: #ffe39a; text-shadow: 0 1px 2px #000;
+}

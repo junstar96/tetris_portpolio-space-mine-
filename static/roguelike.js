@@ -35,6 +35,23 @@
   const PIRATE_SHARE = 0.35;               // share of pirate nodes among combat nodes
 
   const ASSET = 'roguelike/';
+  const EVENT_TEXT_DELAY = 1000;           // ms between the event image and its text
+
+  // ─── SPACESHIP UI ───
+  const SHIP = ASSET + 'ship/';
+  const SHIP_UI_W = 1024, SHIP_UI_H = 683;   // spaceship_UI image size
+  // Gauge slots = the dark bars inside the gold frames (image px). The % text
+  // goes in the free space to the right of each bar, inside the same frame.
+  const SHIP_GAUGES = [
+    { id: 'reactor', label: '동력로', bar: [444, 54, 96, 31],  text: [546, 54, 70, 31] },
+    { id: 'engine',  label: '엔진',   bar: [65, 558, 104, 35], text: [175, 558, 84, 35] },
+    { id: 'weapon',  label: '무기',   bar: [436, 618, 101, 28], text: [543, 618, 84, 28] },
+  ];
+  const SHIP_GAUGE_BASE = 10;               // initial gauge %
+  const SHIP_GAUGE_PER_STAGE = 3;           // + per passed stage
+  const INVENTORY_SLOTS = 36;               // 6 × 6
+  const INV_W = 882, INV_H = 889;           // inventory_inside image size
+  const INV_INNER = [74, 87, 801, 796];     // inner plate (x0, y0, x1, y1)
   const BTN_IMG = { ok: ASSET + 'btn_blue.webp', poor: ASSET + 'btn_red.webp', locked: ASSET + 'btn_black.webp' };
 
   // ─── LICENSES ───
@@ -50,6 +67,32 @@
     { id: 'gold',     name: '골드',     cost: 10000 },
     { id: 'platinum', name: '플래티넘', cost: 50000 },
   ];
+  // License effects per grade (bronze, silver, gold, platinum)
+  const LICENSE_EFFECTS = {
+    bounty_hunter: { bountyBonus: [10000, 30000, 70000, 150000] },
+    gem:           { gemScoreBonus: [0.1, 0.2, 0.4, 1.0], gemReqReduce: [0.1, 0.15, 0.25, 0.4] },
+    mining:        { scoreMult: [1.1, 1.3, 1.5, 2] },
+    repair:        { repairUses: [1, 2, 3, 4] },
+  };
+  function licenseEffectText(type, g) {
+    const e = LICENSE_EFFECTS[type];
+    switch (type) {
+      case 'bounty_hunter': return `해적선 격추 시 +${e.bountyBonus[g].toLocaleString('ko-KR')}점`;
+      case 'gem':    return `보석 점수 +${Math.round(e.gemScoreBonus[g] * 100)}% · 보석 등장 요구치 -${Math.round(e.gemReqReduce[g] * 100)}%`;
+      case 'mining': return `기본 점수 x${e.scoreMult[g]}`;
+      case 'repair': return `블록이 천장에 닿아도 스테이지당 ${e.repairUses[g]}회 생존`;
+    }
+    return '';
+  }
+  /** Game modifiers for tetris.js built from the owned licenses */
+  function licenseMods(licenses) {
+    const m = {};
+    for (const [type, g] of Object.entries(licenses)) {
+      if (g < 0 || !LICENSE_EFFECTS[type]) continue;
+      for (const [k, arr] of Object.entries(LICENSE_EFFECTS[type])) m[k] = arr[g];
+    }
+    return m;
+  }
   const licenseImg = (type, gradeIdx) => `${ASSET}licenses/${type}_${LICENSE_GRADES[gradeIdx].id}.webp`;
   const licenseName = (type, gradeIdx) =>
     `${LICENSE_TYPES.find(t => t.id === type).name} ${LICENSE_GRADES[gradeIdx].name}`;
@@ -295,9 +338,22 @@
   const scoreTargetFor = L => L * L * COND_SCORE_PER_LEVEL_SQ;
   const levelTargetFor = L => Math.min(L + 2, 30);
 
-  /** Starting level of a stage: min(max(previous level - 2, floor, 20), 30) */
-  function stageStartLevel(prevLevel, floor) {
-    return Math.min(Math.max((prevLevel | 0) - 2, floor, START_LEVEL_FLOOR), 30);
+  const LAPS = 3;                          // maps per run (start map included)
+  const LAP_BASE_LEVEL = [1, 10, 20];      // first stage level of each map
+
+  /**
+   * Starting level of a stage.
+   *   formula   : min(min(max(previous level - 2, 1), play floor, 20), 30)
+   *   play floor: floor counted across maps (map 2 starts at floor 10, map 3 at 20)
+   *   The first stage of each map always starts at LAP_BASE_LEVEL[lap] and
+   *   later stages never go below it.
+   */
+  function stageStartLevel(prevLevel, floor, lap = 0, firstOfLap = false) {
+    const base = LAP_BASE_LEVEL[Math.min(lap, LAP_BASE_LEVEL.length - 1)];
+    if (firstOfLap) return base;
+    const playFloor = base - 1 + floor;
+    const f = Math.min(Math.min(Math.max((prevLevel | 0) - 2, 1), playFloor, START_LEVEL_FLOOR), 30);
+    return Math.max(base, f);
   }
 
   function planStage(type, floor, startLevel, rand = Math.random) {
@@ -358,10 +414,105 @@
         piratesKilled: 0,
         // "previous play level" for the stage start-level formula (persists across runs)
         lastLevel: Number(localStorage.getItem('tetris_rogue_lastLevel')) || 1,
+        inventory: Array(INVENTORY_SLOTS).fill(null),   // items go here later
+        lap: 0,                // 0..LAPS-1
+        lapStagePlayed: false, // first stage of the current map already played?
+        totalMoves: 0,
       };
+      this._loadFonts();
       this.inStage = false;
       this.stage = null;
       this.showMap();
+    },
+
+    // ═════════════════ SPACESHIP UI ═════════════════
+    // Gauge % = 10 + passed stages × 3, capped at 100 (functions come later)
+    shipGauge() {
+      const passed = this.run ? this.run.totalMoves : 0;
+      return Math.min(100, SHIP_GAUGE_BASE + passed * SHIP_GAUGE_PER_STAGE);
+    },
+
+    openShip() {
+      if (!this.run || this._transitioning || this.inStage) return;
+      AudioManager.playSFX('button_click');
+      this._fitShip();
+      this.renderShip();
+      $('rg-ship').classList.remove('hidden');
+    },
+
+    renderShip() {
+      const v = this.shipGauge();
+      SHIP_GAUGES.forEach(g => {
+        const fill = $(`rg-gauge-${g.id}`), txt = $(`rg-gauge-txt-${g.id}`);
+        if (fill) fill.style.width = v + '%';
+        if (txt) txt.textContent = v + '%';
+      });
+    },
+
+    openInventory() {
+      AudioManager.playSFX('button_click');
+      this._fitInventory();
+      this.renderInventory();
+      $('rg-inv').classList.remove('hidden');
+    },
+
+    renderInventory() {
+      const inv = this.run ? this.run.inventory : [];
+      $('rg-inv-grid').innerHTML = inv.map((it, i) => it
+        ? `<div class="rg-inv-slot has-item" data-slot="${i}" title="${it.name || ''}">
+             ${it.icon ? `<img src="${it.icon}" alt="">` : ''}<span class="rg-inv-name">${it.name || ''}</span>
+             ${it.count > 1 ? `<span class="rg-inv-count">${it.count}</span>` : ''}</div>`
+        : `<div class="rg-inv-slot" data-slot="${i}"></div>`).join('');
+      const used = inv.filter(Boolean).length;
+      $('rg-inv-count').textContent = `${used} / ${INVENTORY_SLOTS}`;
+    },
+
+    /** Put an item in the first empty slot. item = { id, name, icon?, count? }. Returns slot index or -1. */
+    addItem(item) {
+      if (!this.run) return -1;
+      const i = this.run.inventory.findIndex(x => !x);
+      if (i >= 0) this.run.inventory[i] = { count: 1, ...item };
+      if (!$('rg-inv').classList.contains('hidden')) this.renderInventory();
+      return i;
+    },
+
+    // Back one level: inventory → ship UI → map. Returns true if something closed.
+    shipBack() {
+      if (!$('rg-inv').classList.contains('hidden')) { $('rg-inv').classList.add('hidden'); AudioManager.playSFX('button_click'); return true; }
+      if (!$('rg-ship').classList.contains('hidden')) { $('rg-ship').classList.add('hidden'); AudioManager.playSFX('button_click'); return true; }
+      return false;
+    },
+
+    // Size the ship UI / inventory to the viewport (1em = 16 image px)
+    _fitShip() {
+      const el = $('rg-ship-panel'); if (!el) return;
+      const w = Math.min(window.innerWidth * 0.94, SHIP_UI_W * 1.25, (window.innerHeight - 40) * SHIP_UI_W / SHIP_UI_H);
+      el.style.width = w + 'px';
+      el.style.height = (w * SHIP_UI_H / SHIP_UI_W) + 'px';
+      el.style.fontSize = (w / SHIP_UI_W * 16) + 'px';
+    },
+    _fitInventory() {
+      const el = $('rg-inv-panel'); if (!el) return;
+      const w = Math.min(window.innerWidth * 0.9, INV_W, (window.innerHeight - 40) * INV_W / INV_H);
+      el.style.width = w + 'px';
+      el.style.height = (w * INV_H / INV_W) + 'px';
+      el.style.fontSize = (w / INV_W * 16) + 'px';
+    },
+
+    // Ship icon = 2 × the size of a map node (selection button)
+    _sizeShipIcon() {
+      const node = document.querySelector('#rg-map .rg-node:not(.rg-node--hub)');
+      const btn = $('rg-ship-btn');
+      if (!node || !btn) return;
+      const size = node.getBoundingClientRect().width * 2;
+      if (size > 0) btn.style.width = size + 'px';
+    },
+
+    // The event/choice fonts are large (Korean) – start loading them early
+    _loadFonts() {
+      if (this._fontsRequested || !document.fonts) return;
+      this._fontsRequested = true;
+      ['GameBold', 'GameNormal', 'GameItem'].forEach(f => document.fonts.load(`16px "${f}"`, '가').catch(() => {}));
     },
 
     abandon() {
@@ -447,27 +598,29 @@
         html += `<div class="rg-player" style="left:${pct(START_PT.x, MAP_W)};top:${pct(START_PT.y, MAP_H)}"></div>`;
       }
       nodesEl.innerHTML = html;
+      this._sizeShipIcon();
     },
 
     renderSide() {
       const r = this.run;
       $('rg-points').textContent = fmt(r.points);
       const depth = r.path.length;
-      $('rg-progress').textContent = r.finished ? '도착!' : `${depth} 칸 이동`;
+      $('rg-progress').textContent = r.finished ? '탐사 완료!' : `${r.lap + 1} / ${LAPS} 바퀴 · ${depth}칸`;
       $('rg-route-info').textContent = `경로 길이 ${r.map.shortest}~${r.map.longest}칸`;
       $('rg-licenses').innerHTML = LICENSE_TYPES.map(t => {
         const g = r.licenses[t.id];
         return `<div class="rg-lic-row ${g < 0 ? 'none' : ''}">
           <img src="${licenseImg(t.id, Math.max(0, g))}" alt="">
           <div><div class="rg-lic-name">${t.name}</div>
-          <div class="rg-lic-grade grade-${g < 0 ? 'none' : LICENSE_GRADES[g].id}">${g < 0 ? '미보유' : LICENSE_GRADES[g].name}</div></div>
+          <div class="rg-lic-grade grade-${g < 0 ? 'none' : LICENSE_GRADES[g].id}">${g < 0 ? '미보유' : LICENSE_GRADES[g].name}</div>
+          ${g < 0 ? '' : `<div class="rg-lic-effect">${licenseEffectText(t.id, g)}</div>`}</div>
         </div>`;
       }).join('');
     },
 
     onMapClick(e) {
       const end = e.target.closest('.rg-end');
-      if (end && end.classList.contains('is-available')) { this.finishRun(); return; }
+      if (end && end.classList.contains('is-available')) { this.reachGoal(); return; }
       const btn = e.target.closest('.rg-node.is-available');
       if (!btn) return;
       AudioManager.playSFX('button_click');
@@ -481,7 +634,36 @@
       else this.startStage(node);
     },
 
+    // GOAL reached: blackout, then a fresh map from START (3 maps per run)
+    reachGoal() {
+      if (this._transitioning) return;
+      AudioManager.playSFX('button_click');
+      if (this.run.lap >= LAPS - 1) { this.finishRun(); return; }
+      this._transitioning = true;
+      const fade = $('rg-fade');
+      const nextLap = this.run.lap + 1;
+      $('rg-fade-text').innerHTML = `<b>${nextLap + 1} / ${LAPS}</b><span>새로운 지도 · 시작 레벨 ${LAP_BASE_LEVEL[nextLap]}</span>`;
+      fade.classList.remove('hidden');
+      void fade.offsetWidth;
+      fade.classList.add('on');
+      setTimeout(() => {
+        const r = this.run;
+        r.lap = nextLap;
+        r.map = generateMap();
+        r.currentId = null;
+        r.path = [];
+        r.lapStagePlayed = false;
+        this.renderMap();
+        this.renderSide();
+        setTimeout(() => {
+          fade.classList.remove('on');
+          setTimeout(() => { fade.classList.add('hidden'); this._transitioning = false; }, 700);
+        }, 900);
+      }, 800);
+    },
+
     completeNode(id) {
+      this.run.totalMoves++;
       this.run.path.push(id);
       this.run.currentId = id;
       this.showMap();
@@ -494,7 +676,8 @@
       const owned = LICENSE_TYPES.filter(t => this.run.licenses[t.id] >= 0)
         .map(t => `<img src="${licenseImg(t.id, this.run.licenses[t.id])}" title="${licenseName(t.id, this.run.licenses[t.id])}">`).join('');
       this._showResult('🏁 탐사 완료!', `
-        <p>이동한 칸: <b>${this.run.path.length}</b></p>
+        <p>${LAPS}개의 지도를 모두 돌파했다!</p>
+        <p>이동한 칸: <b>${this.run.totalMoves}</b></p>
         <p>클리어한 스테이지: <b>${this.run.stagesCleared}</b> · 격추한 해적선: <b>${this.run.piratesKilled}</b></p>
         <p>남은 포인트: <b>${fmt(this.run.points)} P</b></p>
         <div class="rg-result-lics">${owned || '<span class="dim">취득한 자격증 없음</span>'}</div>`,
@@ -504,7 +687,7 @@
     // ── Stages (tetris) ──
     startStage(node) {
       const floor = node.row + 1;
-      const startLevel = stageStartLevel(this.run.lastLevel, floor);
+      const startLevel = stageStartLevel(this.run.lastLevel, floor, this.run.lap, !this.run.lapStagePlayed);
       const plan = planStage(node.type, floor, startLevel);
       this.pendingStage = { node, floor, startLevel, plan };
       this._showBriefing();
@@ -516,7 +699,7 @@
       const isPirate = node.type === 'pirate';
       $('rg-brief-type').textContent = isPirate ? '☠ 해적선 스테이지' : '⛏ 광산 스테이지';
       $('rg-brief-type').className = 'rg-brief-type ' + (isPirate ? 'pirate' : 'mine');
-      $('rg-brief-title').textContent = `${floor}층 · 시작 레벨 ${startLevel}`;
+      $('rg-brief-title').textContent = `${this.run.lap + 1}바퀴 ${floor}층 · 시작 레벨 ${startLevel}`;
       $('rg-brief-meta').textContent = `클리어 조건 ${plan.length}개` +
         (plan.some(c => c.at > 0) ? ` · ${COND_ADD_INTERVAL}초마다 추가` : '');
       $('rg-brief-list').innerHTML = plan.map(c => {
@@ -549,12 +732,18 @@
       };
       const banned = conds.filter(c => c.at === 0 && c.kind === 'nopiece')
         .flatMap(c => NOPIECE_VARIANTS[c.variant].pieces);
+      const mods = licenseMods(this.run.licenses);
+      this.stage.repairMax = mods.repairUses || 0;
+      this.stage.repairLeft = this.stage.repairMax;
+      this.run.lapStagePlayed = true;
       this.inStage = true;
       startGame(node.type === 'pirate' ? 'pirate' : 'mine', {
         startLevel,
         rogue: true,
         levelBySkill: true,          // hidden skill coefficient drives the level
         bannedPieces: banned,
+        mods,                        // license effects
+        rising: true,                // every roguelike stage uses rising-mode rows
         pirateTimeTrigger: 6,        // ships keep coming in a pirate stage
       });
       conds.filter(c => c.at === 0).forEach(c => this._activate(c, true));
@@ -633,6 +822,11 @@
             <div class="rc-body"><div class="rc-goal">${goal}</div><div class="rc-status">${status}</div></div></div>`;
         }).join('');
       }
+      const rep = $('rogue-repair');
+      if (rep) {
+        rep.style.display = st.repairMax ? '' : 'none';
+        rep.textContent = `🔧 수리 ${st.repairLeft} / ${st.repairMax}`;
+      }
       const pts = $('rogue-run-points');
       if (pts) pts.textContent = `${fmt(this.run.points)} P`;
     },
@@ -665,6 +859,14 @@
     },
 
     onLinesCleared() { this._checkClear(); },
+
+    // 수리공 license used (called by tetris.js)
+    onRepair(left, removed) {
+      if (!this.stage) return;
+      this.stage.repairLeft = left;
+      this._banner(`🔧 우주선 수리! 맨 위 ${removed}줄 제거 · 남은 횟수 ${left}`);
+      this.updateStagePanel();
+    },
 
     // Pirate ship result inside a roguelike stage. Kills count toward condition 3;
     // misses fall through to the normal rule (3 misses = failure).
@@ -728,10 +930,18 @@
       // The hub (route meeting point) always hosts its fixed event (license exam)
       const ev = node.event && EVENTS[node.event] ? EVENTS[node.event] : pool[Math.floor(Math.random() * pool.length)];
       this.event = { node, def: ev, state: {} };
-      $('rg-event-panel').style.backgroundImage = `url(${ev.image})`;
+      const panel = $('rg-event-panel');
+      panel.style.backgroundImage = `url(${ev.image})`;
+      $('rg-ev-title').textContent = ev.title || '';
+      $('rg-ev-sub').textContent = ev.subtitle || '';
+      $('rg-ev-body').textContent = ev.body || '';
+      panel.classList.remove('text-on');
       $('rg-event').classList.remove('hidden');
       this._fitEventPanel();
       this.renderEvent();
+      // Image first, text (title / description / choices) about 1 second later
+      clearTimeout(this._evTextTmr);
+      this._evTextTmr = setTimeout(() => panel.classList.add('text-on'), EVENT_TEXT_DELAY);
     },
 
     renderEvent() {
@@ -755,10 +965,12 @@
       b.innerHTML = `
         ${ch.icon ? `<img class="rg-btn-icon" src="${ch.icon}" alt="">` : ''}
         <span class="rg-btn-text">
-          <span class="rg-btn-title">${ch.title}</span>
+          <span class="rg-btn-title${ch.icon ? ' is-item' : ''}">${ch.title}</span>
           ${ch.sub ? `<span class="rg-btn-sub">${ch.sub}</span>` : ''}
         </span>`;
+      if (ch.tip) b.title = ch.tip;
       b.addEventListener('click', () => {
+        if (!$('rg-event-panel').classList.contains('text-on')) return;   // text not shown yet
         if (ch.state === 'ok') {
           AudioManager.playSFX('button_click');
           ch.onSelect();
@@ -801,6 +1013,7 @@
           <img src="${licenseImg(type, gradeIdx)}" alt="">
           <div class="rg-acquire-title">자격증 취득!</div>
           <div class="rg-acquire-name grade-${LICENSE_GRADES[gradeIdx].id}">${licenseName(type, gradeIdx)}</div>
+          <div class="rg-acquire-effect">${licenseEffectText(type, gradeIdx)}</div>
           <div class="rg-acquire-hint">클릭하여 계속</div></div>`;
       el.classList.remove('hidden');
       AudioManager.playSFX('levelup');
@@ -817,7 +1030,7 @@
     },
 
     _closeModals() {
-      ['rg-event', 'rg-result', 'rg-acquire', 'rg-brief'].forEach(id => { const el = $(id); if (el) el.classList.add('hidden'); });
+      ['rg-event', 'rg-result', 'rg-acquire', 'rg-brief', 'rg-ship', 'rg-inv'].forEach(id => { const el = $(id); if (el) el.classList.add('hidden'); });
     },
 
     // ── DOM construction (once) ──
@@ -825,10 +1038,15 @@
       if (this._built) return;
       this._built = true;
       const root = $('rogue-screen');
+      const pct = (v, total) => (v / total * 100).toFixed(3) + '%';
       root.innerHTML = `
         <div class="rg-layout">
           <aside class="rg-side">
-            <div class="rg-title">🗺️ 로그라이크</div>
+            <div class="rg-side-head">
+              <div class="rg-title">🗺️ 로그라이크</div>
+              <button class="rg-ship-btn" id="rg-ship-btn" title="우주선" onclick="Rogue.openShip()">
+                <img src="${SHIP}spaceship_manu.webp" alt="우주선"></button>
+            </div>
             <div class="panel-box"><div class="panel-label">보유 포인트</div>
               <div class="panel-value rg-points"><span id="rg-points">0</span><small> P</small></div></div>
             <div class="panel-box"><div class="panel-label">진행</div>
@@ -852,6 +1070,9 @@
           <div class="rg-event-wrap">
             <div class="rg-event-top">💰 보유 포인트 <b id="rg-event-points">0</b> P</div>
             <div class="rg-event-panel" id="rg-event-panel">
+              <div class="rg-ev-title-wrap"><span class="rg-ev-line"></span><h3 class="rg-ev-title" id="rg-ev-title"></h3><span class="rg-ev-line"></span></div>
+              <div class="rg-ev-sub" id="rg-ev-sub"></div>
+              <p class="rg-ev-body" id="rg-ev-body"></p>
               <div class="rg-choice-box" id="rg-choice-box"></div>
             </div>
           </div>
@@ -864,7 +1085,8 @@
             <h2 id="rg-brief-title"></h2>
             <div class="rg-brief-meta" id="rg-brief-meta"></div>
             <ol class="rg-brief-list" id="rg-brief-list"></ol>
-            <p class="rg-brief-rule">활성화된 조건을 <b>모두</b> 달성하면 즉시 클리어!<br>
+            <p class="rg-brief-rule">⬆ 모든 스테이지는 <b>라이징 방식</b> — 아래에서 블록 줄이 올라옵니다<br>
+              활성화된 조건을 <b>모두</b> 달성하면 즉시 클리어!<br>
               시간이 지나면 조건이 추가됩니다 · 블록이 천장에 닿으면 탐사 실패</p>
             <div class="rg-brief-btns">
               <button class="btn btn-menu" id="rg-brief-back">돌아가기</button>
@@ -880,9 +1102,44 @@
             <button class="btn btn-resume" id="rg-result-btn"></button>
           </div>
         </div>
-        <div id="rg-toast" class="rg-toast"></div>`;
+        <div id="rg-toast" class="rg-toast"></div>
+        <div id="rg-fade" class="rg-fade hidden"><div class="rg-fade-text" id="rg-fade-text"></div></div>
+
+        <div id="rg-ship" class="rg-modal rg-ship-modal hidden">
+          <div class="rg-ship-panel" id="rg-ship-panel">
+              <div class="rg-gauge" style="left:${pct(444, SHIP_UI_W)};top:${pct(54, SHIP_UI_H)};width:${pct(96, SHIP_UI_W)};height:${pct(31, SHIP_UI_H)}" title="동력로">
+                <div class="rg-gauge-fill" id="rg-gauge-reactor"></div></div>
+              <div class="rg-gauge-txt" id="rg-gauge-txt-reactor" style="left:${pct(546, SHIP_UI_W)};top:${pct(54, SHIP_UI_H)};width:${pct(70, SHIP_UI_W)};height:${pct(31, SHIP_UI_H)}"></div>
+              <div class="rg-gauge" style="left:${pct(65, SHIP_UI_W)};top:${pct(558, SHIP_UI_H)};width:${pct(104, SHIP_UI_W)};height:${pct(35, SHIP_UI_H)}" title="엔진">
+                <div class="rg-gauge-fill" id="rg-gauge-engine"></div></div>
+              <div class="rg-gauge-txt" id="rg-gauge-txt-engine" style="left:${pct(175, SHIP_UI_W)};top:${pct(558, SHIP_UI_H)};width:${pct(84, SHIP_UI_W)};height:${pct(35, SHIP_UI_H)}"></div>
+              <div class="rg-gauge" style="left:${pct(436, SHIP_UI_W)};top:${pct(618, SHIP_UI_H)};width:${pct(101, SHIP_UI_W)};height:${pct(28, SHIP_UI_H)}" title="무기">
+                <div class="rg-gauge-fill" id="rg-gauge-weapon"></div></div>
+              <div class="rg-gauge-txt" id="rg-gauge-txt-weapon" style="left:${pct(543, SHIP_UI_W)};top:${pct(618, SHIP_UI_H)};width:${pct(84, SHIP_UI_W)};height:${pct(28, SHIP_UI_H)}"></div>
+            <button class="rg-inv-btn" id="rg-inv-btn" title="인벤토리" onclick="Rogue.openInventory()">
+              <img src="${SHIP}spaceship_inventory.webp" alt="인벤토리"></button>
+          </div>
+          <button class="btn btn-menu rg-back-btn" onclick="Rogue.shipBack()">← 돌아가기</button>
+        </div>
+
+        <div id="rg-inv" class="rg-modal rg-inv-modal hidden">
+          <div class="rg-inv-panel" id="rg-inv-panel">
+            <div class="rg-inv-grid" id="rg-inv-grid"
+              style="left:${pct(INV_INNER[0], INV_W)};top:${pct(INV_INNER[1], INV_H)};width:${pct(INV_INNER[2] - INV_INNER[0], INV_W)};height:${pct(INV_INNER[3] - INV_INNER[1], INV_H)}"></div>
+            <div class="rg-inv-count" id="rg-inv-count"></div>
+          </div>
+          <button class="btn btn-menu rg-back-btn" onclick="Rogue.shipBack()">← 돌아가기</button>
+        </div>`;
       $('rg-map').addEventListener('click', e => this.onMapClick(e));
-      window.addEventListener('resize', () => this._fitEventPanel());
+      window.addEventListener('resize', () => {
+        this._fitEventPanel(); this._fitShip(); this._fitInventory(); this._sizeShipIcon();
+      });
+      // ESC = back (inventory → ship UI → map)
+      document.addEventListener('keydown', e => {
+        if (e.key !== 'Escape' && e.code !== 'Escape') return;
+        if (!$('rogue-screen').classList.contains('active')) return;
+        if (this.shipBack()) { e.preventDefault(); e.stopPropagation(); }
+      });
     },
   };
 
@@ -894,6 +1151,11 @@
     exam: {
       id: 'exam',
       image: ASSET + 'event_exam.webp',
+      title: '「자격증 시험」',
+      subtitle: '「자격증은 언제나 필요하지」',
+      body: '아무리 유명무실해진 자격증이라 하더라도 있으면 없는 것보다 훨씬 좋은 법이다. ' +
+        '여전히 혜택도 많고, 있기만 해도 편해지는 법이다. 한 번에 여러 개를 따고 싶은 마음도 ' +
+        '굴뚝 같지만 뭐, 한 번에 하나만 딸 수 있다고 법이 그러는데 별 수 있나.',
       layout: 'grid-2x2',
       choices(run, state) {
         const list = LICENSE_TYPES.map(t => {
@@ -906,7 +1168,7 @@
             };
           }
           const g = owned + 1, grade = LICENSE_GRADES[g];
-          const base = { icon: licenseImg(t.id, g), title: licenseName(t.id, g) };
+          const base = { icon: licenseImg(t.id, g), title: licenseName(t.id, g), tip: licenseEffectText(t.id, g) };
           if (state.taken) {
             return { ...base, state: 'locked', sub: '이번 시험은 이미 응시',
               reason: '한 번에 하나 준비하는 게 고작이다' };
@@ -938,6 +1200,8 @@
   Rogue._routeStats = routeStats;
   Rogue._planStage = planStage;
   Rogue._stageStartLevel = stageStartLevel;
+  Rogue._licenseMods = licenseMods;
+  Rogue.INVENTORY_SLOTS = INVENTORY_SLOTS;
   Rogue._condGoalText = condGoalText;
   Rogue.LICENSE_TYPES = LICENSE_TYPES;
   Rogue.LICENSE_GRADES = LICENSE_GRADES;
