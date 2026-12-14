@@ -446,6 +446,7 @@
 
     // ── Run lifecycle ──
     start() {
+      this.pendingStage = null;
       this.run = {
         map: generateMap(),
         points: ROGUE_START_POINTS,
@@ -476,7 +477,7 @@
     },
 
     openShip() {
-      if (!this.run || this._transitioning || this.inStage) return;
+      if (!this.run || this._transitioning || this.inStage || this.pendingStage) return;
       AudioManager.playSFX('button_click');
       this._fitShip();
       this.renderShip();
@@ -587,6 +588,7 @@
     },
 
     abandon() {
+      this.pendingStage = null;
       this.inStage = false;
       this.stage = null;
       this.run = null;
@@ -690,6 +692,7 @@
     },
 
     onMapClick(e) {
+      if (this.pendingStage) return;   // a node is already chosen
       const end = e.target.closest('.rg-end');
       if (end && end.classList.contains('is-available')) { this.reachGoal(); return; }
       const btn = e.target.closest('.rg-node.is-available');
@@ -699,6 +702,7 @@
     },
 
     enterNode(id) {
+      if (this.pendingStage) return;
       const node = this.run.map.nodes[id];
       if (!node || !this.available().includes(id)) return;
       if (node.type === 'event') this.openEvent(node);
@@ -782,12 +786,9 @@
           <span class="ico">${info.icon}</span>
           <span class="txt"><b>${condGoalText(c, c.at === 0 ? startLevel : null)}</b>${note}${hint}</span>${when}</li>`;
       }).join('');
+      // Choice is final: the briefing only shows the clear conditions and the
+      // start button — no way back to the map to pick another node.
       $('rg-brief-go').onclick = () => { AudioManager.playSFX('button_click'); this.launchStage(); };
-      $('rg-brief-back').onclick = () => {
-        AudioManager.playSFX('button_click');
-        this.pendingStage = null;
-        $('rg-brief').classList.add('hidden');
-      };
       $('rg-brief').classList.remove('hidden');
     },
 
@@ -1160,7 +1161,6 @@
               활성화된 조건을 <b>모두</b> 달성하면 즉시 클리어!<br>
               시간이 지나면 조건이 추가됩니다 · 블록이 천장에 닿으면 탐사 실패</p>
             <div class="rg-brief-btns">
-              <button class="btn btn-menu" id="rg-brief-back">돌아가기</button>
               <button class="btn btn-resume" id="rg-brief-go">출발!</button>
             </div>
           </div>

@@ -371,10 +371,10 @@ let gemBonusPopup = null;     // {text, x, y, time} for "x10" popup animation
 let totalGemsCollected = 0;   // lifetime gems cleared this game
 
 // ─── RISING MODE STATE ───
-const RISING_INITIAL_SPEED = 5.0; // seconds per row
-const RISING_FINAL_SPEED = 2.0;   // seconds per row
-const RISING_MAX_LEVEL = 10;      // level cap for speed calc
-const RISING_MAX_TIME = 120;      // seconds cap for speed calc
+// Seconds per rising row depend on level only: 10 - int(sqrt(level + 19))
+// (see Difficulty.risingInterval). L1 = 6s … L30 = 3s.
+const RISING_INITIAL_SPEED = Difficulty.risingInterval(1);
+const RISING_FINAL_SPEED = Difficulty.risingInterval(Difficulty.MAX_LEVEL);
 const RISING_CHUNK_COLORS = [1, 2, 3, 4, 5, 6, 7]; // color ids for chunks
 let risingAccumulator = 0;        // ms accumulated toward next rising row
 let risingSpeed = RISING_INITIAL_SPEED; // current interval in seconds
@@ -1060,8 +1060,8 @@ function drawBoard() {
     if (gameMode === 'rising') ctx.fillText('RISING', canvas.width - 6, 14);
     else ctx.fillText('RISING', canvas.width - 6, 28);   // below the PIRATE / MINE badge
     // Show speed as visual urgency indicator
-    if (risingSpeed <= 3.0) {
-      const urgency = (3.0 - risingSpeed) / 1.0; // 0..1 as speed 3→2
+    if (risingSpeed <= 4) {
+      const urgency = (4 - risingSpeed) / 1.0; // 0 at 4s/row, 1 at 3s/row (L30)
       const pulseAlpha = 0.05 + urgency * 0.05 * Math.abs(Math.sin(performance.now() / 300));
       ctx.fillStyle = `rgba(255, 50, 20, ${pulseAlpha})`;
       ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -1354,7 +1354,7 @@ function startGame(mode, opts = {}) {
 
   // Rising mode init
   risingAccumulator = 0;
-  risingSpeed = RISING_INITIAL_SPEED;
+  risingSpeed = Difficulty.risingInterval(startLevel);
   risingLastGaps = [];
   risingConsecutiveGap = {};
   risingFlashTime = 0;
@@ -2173,19 +2173,11 @@ function drawPirateShip(ctx) {
 // ─── RISING MODE SYSTEM ───
 
 /**
- * Calculate rising speed based on level (max 10) and time (max 120s).
- * Formula: linear interpolation from 5.0s to 2.0s.
- * levelFactor = min(level, 10) / 10  → 0.0 to 1.0
- * timeFactor  = min(time, 120) / 120 → 0.0 to 1.0
- * combined    = (levelFactor + timeFactor) / 2  → 0.0 to 1.0
- * speed       = 5.0 - combined * 3.0            → 5.0 to 2.0
+ * Rising speed (seconds per row) from the current level:
+ *   10 - int(sqrt(level + 19))  →  L1-5: 6s, L6-16: 5s, L17-29: 4s, L30: 3s
  */
 function updateRisingSpeed() {
-  const lvlFactor = Math.min(level, RISING_MAX_LEVEL) / RISING_MAX_LEVEL;
-  const timeFactor = Math.min(playTime, RISING_MAX_TIME) / RISING_MAX_TIME;
-  const combined = (lvlFactor + timeFactor) / 2;
-  risingSpeed = RISING_INITIAL_SPEED - combined * (RISING_INITIAL_SPEED - RISING_FINAL_SPEED);
-  risingSpeed = Math.max(RISING_FINAL_SPEED, risingSpeed);
+  risingSpeed = Difficulty.risingInterval(level);
   updateRisingUI();
 }
 

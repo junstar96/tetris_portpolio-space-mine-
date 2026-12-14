@@ -9,6 +9,7 @@
    At L30 one row takes 12.5ms, so a piece crosses the 20 visible rows
    in 0.25s (< 0.3s requirement, with a frame of margin).
    Score multiplier: 1 + int(sqrt(level + 6)) * 0.2
+   Rising row interval: 10 - int(sqrt(level + 19)) seconds
    ═══════════════════════════════════════════════════════════════ */
 (function (global) {
   'use strict';
@@ -42,10 +43,16 @@
     return Math.round((1 + Math.floor(Math.sqrt(clampLevel(level) + 6)) * 0.2) * 10) / 10;
   }
 
+  /** Rising mode: seconds for one row to rise = 10 - int(sqrt(level + 19)).
+   *  L1-5 → 6s, L6-16 → 5s, L17-29 → 4s, L30 → 3s. */
+  function risingInterval(level) {
+    return 10 - Math.floor(Math.sqrt(clampLevel(level) + 19));
+  }
+
   /** Level from cleared lines (10 lines per level), capped at MAX_LEVEL. */
   function levelFromLines(lines, startLevel) {
     return clampLevel(Math.floor(lines / 10) + (startLevel || 1));
   }
 
-  global.Difficulty = { MAX_LEVEL, gravitySpeed, dropInterval, scoreMultiplier, levelFromLines, clampLevel };
+  global.Difficulty = { MAX_LEVEL, gravitySpeed, dropInterval, scoreMultiplier, levelFromLines, clampLevel, risingInterval };
 })(typeof window !== 'undefined' ? window : globalThis);
