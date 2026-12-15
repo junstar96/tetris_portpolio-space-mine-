@@ -95,6 +95,13 @@
   Object.keys(ITEMS).forEach(id => { ITEMS[id].id = id; ITEMS[id].icon = ITEM_DIR + id + '.webp'; });
   const esc = t => String(t == null ? '' : t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
+  // ─── SHOPS ───
+  const SHOP_BUY_PRICE = 1000;     // every item costs the same for now
+  const SHOP_SELL_PRICE = 500;     // every item sells for the same for now
+  const SHOP_SLOTS = 8;            // 4 × 2 slots on the *_sell panel
+  const SHOP_W = 1024, SHOP_H = 580;
+  const OVERWATCH_IMG = { on: ASSET + 'overwatch.webp', off: ASSET + 'overwatch_end.webp' };
+
   const BTN_IMG = { ok: ASSET + 'btn_blue.webp', poor: ASSET + 'btn_red.webp', locked: ASSET + 'btn_black.webp' };
 
   // ─── LICENSES ───
@@ -477,7 +484,7 @@
     },
 
     openShip() {
-      if (!this.run || this._transitioning || this.inStage || this.pendingStage) return;
+      if (!this.run || this._transitioning || this.inStage || this.pendingStage || this.event) return;
       AudioManager.playSFX('button_click');
       this._fitShip();
       this.renderShip();
@@ -542,6 +549,8 @@
 
     // Back one level: item info → inventory → ship UI → map. Returns true if something closed.
     shipBack() {
+      if ($('rogue-screen').classList.contains('rg-overwatching')) { this.toggleOverwatch(false); return true; }
+      if (this.closeShop()) { AudioManager.playSFX('button_click'); return true; }
       if (!$('rg-intro').classList.contains('hidden')) { $('rg-intro').classList.add('hidden'); AudioManager.playSFX('button_click'); return true; }
       if (!$('rg-inv').classList.contains('hidden')) { $('rg-inv').classList.add('hidden'); AudioManager.playSFX('button_click'); return true; }
       if (!$('rg-ship').classList.contains('hidden')) { $('rg-ship').classList.add('hidden'); AudioManager.playSFX('button_click'); return true; }
@@ -692,7 +701,7 @@
     },
 
     onMapClick(e) {
-      if (this.pendingStage) return;   // a node is already chosen
+      if (this.pendingStage || this.event) return;   // a node is already chosen
       const end = e.target.closest('.rg-end');
       if (end && end.classList.contains('is-available')) { this.reachGoal(); return; }
       const btn = e.target.closest('.rg-node.is-available');
@@ -789,13 +798,16 @@
       // Choice is final: the briefing only shows the clear conditions and the
       // start button — no way back to the map to pick another node.
       $('rg-brief-go').onclick = () => { AudioManager.playSFX('button_click'); this.launchStage(); };
+      $('rogue-screen').classList.remove('rg-overwatching');
       $('rg-brief').classList.remove('hidden');
+      this._syncOverwatch();
     },
 
     launchStage() {
       const { node, floor, startLevel, plan } = this.pendingStage;
       this.pendingStage = null;
       $('rg-brief').classList.add('hidden');
+      this._syncOverwatch();
       const conds = plan.map(c => ({ ...c, state: 'pending' }));
       this.stage = {
         nodeId: node.id, type: node.type, floor, startLevel, conds,
@@ -995,13 +1007,156 @@
       $('rogue-stage-overlay').classList.remove('hidden');
     },
 
+    // ═════════════════ OVERWATCH (peek at the map) ═════════════════
+    // While an event / shop / stage briefing is open, a button on the left
+    // middle of the screen hides it so the whole map can be checked.
+    // overwatch = "look at the map", overwatch_end = "go back". On/off toggle.
+    _overwatchContext() {
+      return ['rg-event', 'rg-brief', 'rg-shop'].some(id => { const el = $(id); return el && !el.classList.contains('hidden'); });
+    },
+    _syncOverwatch() {
+      const btn = $('rg-overwatch'); if (!btn) return;
+      const ctx = this._overwatchContext();
+      if (!ctx) $('rogue-screen').classList.remove('rg-overwatching');
+      const on = $('rogue-screen').classList.contains('rg-overwatching');
+      btn.classList.toggle('hidden', !ctx);
+      btn.classList.toggle('is-on', on);
+      $('rg-overwatch-img').src = on ? OVERWATCH_IMG.off : OVERWATCH_IMG.on;
+      btn.title = on ? '돌아가기' : '지도 보기';
+    },
+    toggleOverwatch(force) {
+      if (!this._overwatchContext()) return;
+      const root = $('rogue-screen');
+      const on = typeof force === 'boolean' ? force : !root.classList.contains('rg-overwatching');
+      root.classList.toggle('rg-overwatching', on);
+      AudioManager.playSFX('button_click');
+      this._syncOverwatch();
+    },
+
+    // ═════════════════ SHOPS ═════════════════
+    // mode = 'buy' (둘러본다) | 'sell' (판다). Both lists live for the whole visit.
+    openShop(mode) {
+      const ev = this.event; if (!ev || !ev.def.shop) return;
+      const st = ev.state;
+      if (!st.stock) {
+        const ids = Object.keys(ITEMS);
+        for (let i = ids.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [ids[i], ids[j]] = [ids[j], ids[i]]; }
+        st.stock = Array.from({ length: SHOP_SLOTS }, (_, i) => ({ id: ids[i % ids.length], sold: false }));
+      }
+      if (mode === 'sell') {
+        if (!this.run.inventory.some(Boolean)) { this._toast('팔 아이템이 없다', 'gray'); return; }
+        this._refreshSellPicks();
+      }
+      st.shopMode = mode;
+      $('rg-shop-panel').style.backgroundImage = `url(${ev.def.sellImage})`;
+      $('rg-shop').classList.remove('hidden');
+      this._fitShop();
+      this.renderShop();
+      this._syncOverwatch();
+    },
+
+    // Up to 8 random inventory items are put on the counter. Items sold earlier
+    // drop off; free counter slots are refilled from what is still owned.
+    _refreshSellPicks() {
+      const st = this.event.state, inv = this.run.inventory;
+      let picks = (st.sellPicks || []).filter(p => !p.sold && inv.includes(p.item));
+      const pool = inv.filter(it => it && !picks.some(p => p.item === it));
+      for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
+      while (picks.length < SHOP_SLOTS && pool.length) picks.push({ item: pool.pop(), sold: false });
+      st.sellPicks = picks;
+    },
+
+    renderShop() {
+      const ev = this.event; if (!ev) return;
+      const { def, state: st } = ev;
+      const sell = st.shopMode === 'sell';
+      const { xs, ys } = def.slots;
+      const pct = (v, t) => (v / t * 100).toFixed(3) + '%';
+      const entries = sell ? st.sellPicks : st.stock;
+      let html = '';
+      for (let i = 0; i < SHOP_SLOTS; i++) {
+        const [x0, x1] = xs[i % 4], [y0, y1] = ys[Math.floor(i / 4)];
+        const pos = `left:${pct(x0, SHOP_W)};top:${pct(y0, SHOP_H)};width:${pct(x1 - x0, SHOP_W)};height:${pct(y1 - y0, SHOP_H)}`;
+        const e = entries[i];
+        if (!e) { html += `<div class="rg-shop-slot is-empty" style="${pos}"></div>`; continue; }
+        const it = sell ? e.item : ITEMS[e.id];
+        const price = sell ? SHOP_SELL_PRICE : SHOP_BUY_PRICE;
+        const poor = !sell && !e.sold && this.run.points < price;
+        html += `<button type="button" class="rg-shop-slot${e.sold ? ' is-sold' : ''}${poor ? ' is-poor' : ''}" style="${pos}"
+            data-idx="${i}" title="${esc(it.name)} — ${esc(it.effect || '')}">
+            <img src="${esc(it.icon)}" alt="">
+            <span class="rg-shop-name">${esc(it.name)}</span>
+            <span class="rg-shop-price">${e.sold ? (sell ? '판매 완료' : '구매 완료') : fmt(price) + ' P'}</span>
+          </button>`;
+      }
+      $('rg-shop-slots').innerHTML = html;
+      $('rg-shop-slots').querySelectorAll('button.rg-shop-slot').forEach(b =>
+        b.addEventListener('click', () => this.shopClick(Number(b.dataset.idx))));
+      $('rg-shop-mode').textContent = `${def.title} · ${sell ? '판다' : '둘러본다'}`;
+      $('rg-shop-points').textContent = fmt(this.run.points);
+      $('rg-shop-hint').textContent = sell
+        ? `아이템을 클릭하면 ${fmt(SHOP_SELL_PRICE)} P에 판매합니다`
+        : `아이템을 클릭하면 ${fmt(SHOP_BUY_PRICE)} P에 구매해 바로 인벤토리로 들어갑니다`;
+      const sw = $('rg-shop-switch');
+      sw.textContent = sell ? '🛒 둘러본다' : '💰 판다';
+      sw.classList.toggle('is-locked', !sell && !this.run.inventory.some(Boolean));
+    },
+
+    shopClick(i) {
+      const st = this.event.state;
+      if (st.shopMode === 'sell') {
+        const p = st.sellPicks[i]; if (!p || p.sold) return;
+        const slot = this.run.inventory.indexOf(p.item);
+        if (slot < 0) { p.sold = true; this.renderShop(); return; }
+        this.run.inventory[slot] = null;
+        this.run.points += SHOP_SELL_PRICE;
+        p.sold = true;
+        AudioManager.playSFX('button_click');
+        this._toast(`${p.item.name} 판매 · +${fmt(SHOP_SELL_PRICE)} P`, 'green');
+      } else {
+        const e = st.stock[i]; if (!e || e.sold) return;
+        if (this.run.points < SHOP_BUY_PRICE) { this._toast(`포인트가 ${fmt(SHOP_BUY_PRICE - this.run.points)} P 부족합니다`, 'red'); return; }
+        if (!this.run.inventory.some(x => !x)) { this._toast('인벤토리가 가득 찼다', 'gray'); return; }
+        this.run.points -= SHOP_BUY_PRICE;
+        this.addItem(e.id);
+        e.sold = true;
+        AudioManager.playSFX('button_click');
+        this._toast(`${ITEMS[e.id].name} 구매 · 인벤토리로 이동`, 'green');
+      }
+      this.renderShop();
+      this.renderSide();
+    },
+
+    shopSwitch() {
+      const st = this.event && this.event.state; if (!st) return;
+      AudioManager.playSFX('button_click');
+      this.openShop(st.shopMode === 'sell' ? 'buy' : 'sell');
+    },
+
+    closeShop() {
+      if ($('rg-shop').classList.contains('hidden')) return false;
+      $('rg-shop').classList.add('hidden');
+      if (this.event) this.renderEvent();
+      this._syncOverwatch();
+      return true;
+    },
+
+    _fitShop() {
+      const el = $('rg-shop-panel'); if (!el) return;
+      const w = Math.min(window.innerWidth * 0.94, SHOP_W, (window.innerHeight - 170) * SHOP_W / SHOP_H);
+      el.style.width = w + 'px';
+      el.style.height = (w * SHOP_H / SHOP_W) + 'px';
+      el.style.fontSize = (w / SHOP_W * 16) + 'px';
+    },
+
     // ═════════════════ EVENTS ═════════════════
     openEvent(node) {
-      // Event pool – only the license exam for now
-      const pool = [EVENTS.exam];
+      // Event pool – license exam + 3 shops (the hub always hosts the exam)
+      const pool = [EVENTS.exam, EVENTS.hawker, EVENTS.otaku, EVENTS.gigantraining];
       // The hub (route meeting point) always hosts its fixed event (license exam)
       const ev = node.event && EVENTS[node.event] ? EVENTS[node.event] : pool[Math.floor(Math.random() * pool.length)];
       this.event = { node, def: ev, state: {} };
+      $('rogue-screen').classList.remove('rg-overwatching');
       const panel = $('rg-event-panel');
       panel.style.backgroundImage = `url(${ev.image})`;
       $('rg-ev-title').textContent = ev.title || '';
@@ -1010,6 +1165,7 @@
       panel.classList.remove('text-on');
       $('rg-event').classList.remove('hidden');
       this._fitEventPanel();
+      this._syncOverwatch();
       this.renderEvent();
       // Image first, text (title / description / choices) about 1 second later
       clearTimeout(this._evTextTmr);
@@ -1022,6 +1178,16 @@
       const choices = def.choices(this.run, state);
       const box = $('rg-choice-box');
       box.className = 'rg-choice-box ' + (def.layout || '');
+      // Shops place the buttons in their own art box (image px); the exam uses the CSS default
+      const H = def.imageH || 572, pc = (v, t) => (v / t * 100).toFixed(3) + '%';
+      box.style.cssText = def.box
+        ? `left:${pc(def.box[0], 1024)};top:${pc(def.box[1], H)};width:${pc(def.box[2] - def.box[0], 1024)};height:${pc(def.box[3] - def.box[1], H)}`
+        : '';
+      // Shop title sits right above its button box (the art has no title band)
+      $('rg-event-panel').querySelector('.rg-ev-title-wrap').style.cssText = def.box
+        ? `left:${pc(def.box[0], 1024)};right:auto;width:${pc(def.box[2] - def.box[0], 1024)};top:${pc(def.box[1] - 64, H)}`
+        : '';
+      $('rg-event-panel').classList.toggle('is-shop', !!def.shop);
       box.innerHTML = '';
       choices.forEach(ch => box.appendChild(this._choiceButton(ch)));
     },
@@ -1059,15 +1225,18 @@
       const node = this.event && this.event.node;
       this.event = null;
       $('rg-event').classList.add('hidden');
+      $('rg-shop').classList.add('hidden');
+      this._syncOverwatch();
       if (node) this.completeNode(node.id);
     },
 
     _fitEventPanel() {
       const panel = $('rg-event-panel');
       if (!panel || $('rg-event').classList.contains('hidden')) return;
-      const w = Math.min(window.innerWidth * 0.94, 1024, (window.innerHeight - 90) * (1024 / 572));
+      const H = (this.event && this.event.def.imageH) || 572;
+      const w = Math.min(window.innerWidth * 0.94, 1024, (window.innerHeight - 90) * (1024 / H));
       panel.style.width = w + 'px';
-      panel.style.height = (w * 572 / 1024) + 'px';
+      panel.style.height = (w * H / 1024) + 'px';
       panel.style.fontSize = (w / 1024 * 16) + 'px';   // 1em = 16 image px
     },
 
@@ -1102,7 +1271,8 @@
     },
 
     _closeModals() {
-      ['rg-event', 'rg-result', 'rg-acquire', 'rg-brief', 'rg-ship', 'rg-inv', 'rg-intro'].forEach(id => { const el = $(id); if (el) el.classList.add('hidden'); });
+      ['rg-event', 'rg-result', 'rg-acquire', 'rg-brief', 'rg-ship', 'rg-inv', 'rg-intro', 'rg-shop'].forEach(id => { const el = $(id); if (el) el.classList.add('hidden'); });
+      this._syncOverwatch();
     },
 
     // ── DOM construction (once) ──
@@ -1132,6 +1302,8 @@
             </div>
             <button class="btn btn-menu rg-giveup" onclick="Rogue.confirmAbandon()">포기하고 메뉴로</button>
           </aside>
+          <button class="rg-overwatch hidden" id="rg-overwatch" title="지도 보기" onclick="Rogue.toggleOverwatch()">
+            <img id="rg-overwatch-img" src="${OVERWATCH_IMG.on}" alt=""></button>
           <div class="rg-map" id="rg-map">
             <svg id="rg-edges" viewBox="0 0 ${MAP_W} ${MAP_H}" preserveAspectRatio="none"></svg>
             <div id="rg-nodes"></div>
@@ -1202,6 +1374,14 @@
           <button class="btn btn-menu rg-back-btn" onclick="Rogue.shipBack()">← 돌아가기</button>
         </div>
 
+        <div id="rg-shop" class="rg-modal rg-shop-modal hidden">
+          <div class="rg-shop-top"><span id="rg-shop-mode"></span> · 💰 보유 <b id="rg-shop-points">0</b> P</div>
+          <div class="rg-shop-panel" id="rg-shop-panel"><div id="rg-shop-slots"></div></div>
+          <div class="rg-shop-hint" id="rg-shop-hint"></div>
+          <button class="btn btn-resume rg-shop-switch" id="rg-shop-switch" onclick="Rogue.shopSwitch()"></button>
+          <button class="btn btn-menu rg-back-btn" onclick="Rogue.closeShop() && AudioManager.playSFX('button_click')">← 돌아가기</button>
+        </div>
+
         <div id="rg-intro" class="rg-modal rg-intro-modal hidden">
           <div class="rg-intro-panel" id="rg-intro-panel">
             <div class="rg-intro-img" id="rg-intro-img"
@@ -1219,7 +1399,7 @@
         </div>`;
       $('rg-map').addEventListener('click', e => this.onMapClick(e));
       window.addEventListener('resize', () => {
-        this._fitEventPanel(); this._fitShip(); this._fitInventory(); this._fitIntro(); this._sizeShipIcon();
+        this._fitEventPanel(); this._fitShip(); this._fitInventory(); this._fitIntro(); this._fitShop(); this._sizeShipIcon();
       });
       // ESC = back (inventory → ship UI → map)
       document.addEventListener('keydown', e => {
@@ -1280,7 +1460,36 @@
         return list;
       },
     },
+    hawker:        shopEvent('hawker',        '잡상인',     [68, 323, 490, 520],
+      { xs: [[126, 308], [322, 502], [517, 697], [710, 897]], ys: [[100, 280], [295, 475]] }),
+    otaku:         shopEvent('otaku',         '오타쿠 상인', [68, 385, 490, 522],
+      { xs: [[186, 330], [355, 498], [520, 662], [683, 827]], ys: [[100, 250], [278, 430]] }),
+    gigantraining: shopEvent('gigantraining', '거대상단',   [65, 385, 395, 522],
+      { xs: [[150, 315], [340, 502], [527, 688], [713, 876]], ys: [[125, 280], [297, 452]] }),
   };
+
+  /**
+   * Shop event: title only (no description). Buttons: [둘러본다.] [판다.] on the
+   * top row, [떠난다.] wide underneath. box / slots are image px of the art.
+   */
+  function shopEvent(id, title, box, slots) {
+    return {
+      id, shop: true, title, subtitle: '', body: '',
+      image: ASSET + 'events/' + id + '.webp',
+      sellImage: ASSET + 'events/' + id + '_sell.webp',
+      imageH: SHOP_H, box, slots, layout: 'shop-grid',
+      choices(run) {
+        const hasItem = run.inventory.some(Boolean);
+        return [
+          { state: 'ok', title: '둘러본다.', sub: `아이템 구매 · ${fmt(SHOP_BUY_PRICE)} P`, onSelect: () => Rogue.openShop('buy') },
+          hasItem
+            ? { state: 'ok', title: '판다.', sub: `아이템 판매 · ${fmt(SHOP_SELL_PRICE)} P`, onSelect: () => Rogue.openShop('sell') }
+            : { state: 'locked', title: '판다.', sub: '팔 아이템이 없다', reason: '인벤토리에 팔 아이템이 없다' },
+          { state: 'ok', wide: true, title: '떠난다.', sub: '지도로 돌아간다', onSelect: () => Rogue.closeEvent() },
+        ];
+      },
+    };
+  }
 
   // Exposed for debugging / tests
   Rogue._generateMap = generateMap;
@@ -1290,6 +1499,9 @@
   Rogue._licenseMods = licenseMods;
   Rogue.INVENTORY_SLOTS = INVENTORY_SLOTS;
   Rogue.ITEMS = ITEMS;
+  Rogue.EVENTS = EVENTS;
+  Rogue.SHOP_BUY_PRICE = SHOP_BUY_PRICE;
+  Rogue.SHOP_SELL_PRICE = SHOP_SELL_PRICE;
   Rogue._condGoalText = condGoalText;
   Rogue.LICENSE_TYPES = LICENSE_TYPES;
   Rogue.LICENSE_GRADES = LICENSE_GRADES;

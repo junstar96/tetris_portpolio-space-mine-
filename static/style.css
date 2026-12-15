@@ -1101,3 +1101,63 @@ html, body {
 }
 .rg-inv-slot.has-item { cursor: pointer; }
 .rg-inv-slot.has-item:hover { transform: scale(1.05); }
+
+/* ═══ Overwatch: peek at the map while an event / shop / briefing is open ═══ */
+.rg-overwatch {
+  position: fixed; left: 18px; top: 50%; transform: translateY(-50%); z-index: 260;
+  width: 96px; height: 96px; padding: 0; border: none; background: none; cursor: pointer;
+  filter: drop-shadow(0 0 10px rgba(60, 230, 255, 0.55));
+  transition: transform 0.15s, filter 0.15s;
+}
+.rg-overwatch.hidden { display: none; }
+.rg-overwatch img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.rg-overwatch:hover { transform: translateY(-50%) scale(1.08); filter: drop-shadow(0 0 16px rgba(60, 230, 255, 0.95)); }
+.rg-overwatch.is-on { filter: drop-shadow(0 0 12px rgba(200, 120, 255, 0.8)); }
+/* While overwatching, the open windows step aside so the whole map is visible */
+.rg-overwatching #rg-event, .rg-overwatching #rg-brief, .rg-overwatching #rg-shop,
+.rg-overwatching .rg-toast { visibility: hidden; }
+
+/* ═══ Shop events ═══ */
+.rg-choice-box.shop-grid { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1.25fr; gap: 0.6em; padding: 0.7em; }
+.rg-choice-box.shop-grid .rg-btn { justify-content: center; }
+.rg-choice-box.shop-grid .rg-btn-text { align-items: center; text-align: center; }
+.rg-choice-box.shop-grid .rg-btn-title { font-size: 1.1em; }
+.rg-choice-box.shop-grid .rg-btn--wide .rg-btn-title { font-size: 1.3em; }
+.rg-event-panel.is-shop .rg-ev-title-wrap { gap: 0.6em; }
+.rg-event-panel.is-shop .rg-ev-title { font-size: 2.4em; }
+
+.rg-shop-modal { flex-direction: column; gap: 10px; z-index: 215; }
+.rg-shop-top { font-size: 15px; color: var(--text-secondary); font-family: 'GameNormal', 'Noto Sans KR', sans-serif; }
+.rg-shop-top b { color: var(--yellow); font-size: 18px; }
+#rg-shop-mode { font-family: 'GameBold', 'Noto Sans KR', sans-serif; color: #f3ead8; font-size: 18px; }
+.rg-shop-panel {
+  position: relative; background: center / 100% 100% no-repeat;
+  border-radius: 6px; box-shadow: 0 10px 50px rgba(0, 0, 0, 0.8); animation: fadeInUp 0.25s ease;
+}
+.rg-shop-slot {
+  position: absolute; box-sizing: border-box; padding: 0.6em 0.4em 0.5em;
+  display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+  border: none; background: none; color: #fff; cursor: pointer;
+  transition: transform 0.12s, filter 0.12s;
+}
+.rg-shop-slot.is-empty { cursor: default; }
+.rg-shop-slot img { flex: 1 1 auto; min-height: 0; max-width: 78%; object-fit: contain; filter: drop-shadow(0 0 0.3em rgba(0, 0, 0, 0.9)); }
+button.rg-shop-slot:hover { transform: scale(1.05); filter: brightness(1.15) drop-shadow(0 0 0.6em rgba(255, 220, 140, 0.6)); }
+.rg-shop-name {
+  font-family: 'GameItem', 'Noto Sans KR', sans-serif; font-size: 1.05em; line-height: 1.2;
+  max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 1px 3px #000;
+}
+.rg-shop-price {
+  font-family: 'GameNormal', 'Noto Sans KR', sans-serif; font-size: 1em; font-weight: 700;
+  color: #ffd36b; text-shadow: 0 1px 3px #000;
+}
+.rg-shop-slot.is-poor .rg-shop-price { color: #ff8a8a; }
+.rg-shop-slot.is-sold { cursor: default; }
+.rg-shop-slot.is-sold img { filter: grayscale(1) brightness(0.45); }
+.rg-shop-slot.is-sold .rg-shop-name { opacity: 0.5; }
+.rg-shop-slot.is-sold .rg-shop-price { color: #9aa3b5; }
+button.rg-shop-slot.is-sold:hover { transform: none; filter: none; }
+.rg-shop-hint { font-size: 13px; color: #c9d6ee; font-family: 'GameNormal', 'Noto Sans KR', sans-serif; }
+.rg-shop-switch { min-width: 200px; padding: 12px 26px; font-size: 16px; }
+.rg-shop-switch.is-locked { filter: grayscale(0.9) brightness(0.7); }
+.rg-toast.green { background: rgba(20, 110, 50, 0.95); }
